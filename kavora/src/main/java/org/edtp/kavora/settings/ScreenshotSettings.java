@@ -49,6 +49,7 @@ final class ScreenshotSettings {
                 .addOption(builder.createIntegerOption(id("samples"))
                         .setName(text("samples")).setTooltip(text("samples.tip"))
                         .setRange(SAMPLE_RANGE).setDefaultValue(DEFAULT_SAMPLES)
+                        .setValueFormatter(value -> Component.literal(Integer.toString(value)))
                         .setBinding(value -> KavoraVideoSettings.stage(SAMPLES, Integer.toString(value)),
                                 ScreenshotSettings::samples)
                         .setStorageHandler(KavoraVideoSettings::save))
