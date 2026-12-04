@@ -63,7 +63,8 @@ namespace dxvk {
   }
 
   __forceinline void RtxFramePipeline::recordCloudSky(RtxContext& ctx, const FrameResources& rtOutput) {
-    ctx.m_common->metaGlobalVolumetrics().dispatchCloudSky(&ctx, rtOutput.m_raytraceArgs.volumeArgs);
+    const auto& args = rtOutput.m_raytraceArgs;
+    ctx.m_common->metaGlobalVolumetrics().dispatchCloudSky(&ctx, args.volumeArgs, args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID);
   }
 
   __forceinline void RtxFramePipeline::recordPrimaryTraversal(RtxContext& ctx, const FrameResources& rtOutput) {

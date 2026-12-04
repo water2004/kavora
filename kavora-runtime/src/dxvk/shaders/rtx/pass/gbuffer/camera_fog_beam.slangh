@@ -1,0 +1,134 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+import "rtx/algorithm/atmosphere.slang";
+import "rtx/algorithm/fog_shadow.slang";
+import "rtx/algorithm/fog_shadow_slices.slang";
+#include "rtx/algorithm/air_shadow_grid.slangh"
+
+struct CameraFogBeam : ICameraFogBeam
+{
+  static float3 integrateFootprint(uint light, uint slice, uint ring, float2 heights, float2 span,
+    float start, BeerBeam beer, float3 weightedSource, float importance, inout FogScatterEstimate estimate)
+  {
+    const float lowest = min(heights.x, heights.y);
+    const float highest = max(heights.x, heights.y);
+    uint open = 0;
+    float3 partial = 0;
+    [unroll]
+    for (uint tap = 0; tap < 4; ++tap)
+    {
+      const float2 depths = AirShadowDepth.Load(int4(fogShadowTap(slice, ring, tap), light, 0));
+      if (lowest >= depths.y)
+      {
+        ++open;
+      }
+      else if (highest >= depths.x)
+      {
+        const float2 covered = fogShadowQueryRange(depths.y, heights.x, heights.y, span.x, span.y);
+        if (highest > depths.y)
+        {
+          partial += heights.y > heights.x ? clearFogIntegral(beer, covered.y, span.y)
+                                         : clearFogIntegral(beer, span.x, covered.x);
+        }
+        if (depths.y > depths.x)
+        {
+          const float2 opaque = fogShadowQueryRange(depths.x, heights.x, heights.y, span.x, span.y);
+          float2 material = covered;
+          if (opaque.y > opaque.x)
+          {
+            if (heights.y >= heights.x) material.x = max(material.x, opaque.y);
+            else material.y = min(material.y, opaque.x);
+          }
+          estimate.addLight(light, start, material, beer, 0.25f * weightedSource, importance);
+        }
+      }
+    }
+    return 0.25f * (partial + (open > 0 ? float(open) * clearFogIntegral(beer, span.x, span.y) : 0.0f));
+  }
+
+  static float3 integrateSlice(uint light, uint slice, float weight, float radialRate, float zRate,
+    float start, float end, BeerBeam beer, float3 visibleSource, float importance, inout FogScatterEstimate estimate)
+  {
+    const uint first = min(uint(fogShadowRing(start * radialRate)), FOG_SHADOW_RINGS - 1);
+    const uint past = clamp(uint(ceil(fogShadowRing(end * radialRate))), first + 1, FOG_SHADOW_RINGS);
+    float3 lit = 0;
+    float clearFrom = 0;
+    float cursorT = start;
+    // Start at the lowest common ancestor of the two endpoint rings. Entirely
+    // open sky or solid shadow usually needs just this one bounds lookup.
+    const uint different = first ^ (past - 1);
+    uint width = different == 0 ? 1u : 2u << firstbithigh(different);
+    uint cursor = first & ~(width - 1);
+    for (;;)
+    {
+      const uint node = (FOG_SHADOW_RINGS + cursor) / width;
+      const float next = cursor + width >= past ? end : fogShadowRadius(cursor + width) / radialRate;
+      const float2 depths = AirShadowDepth.Load(int4(fogShadowNode(slice, node), light, 0));
+      const float2 heights = float2(cursorT, next) * zRate;
+      const bool mixed = depths.x < depths.y && min(heights.x, heights.y) < depths.y
+        && max(heights.x, heights.y) >= depths.x;
+      if (width > 1 && mixed)
+      {
+        width /= 2;
+        if (cursor + width <= first) cursor += width;
+        continue;
+      }
+      const float2 span = float2(cursorT, next) - start;
+      if (mixed)
+      {
+        // Only a leaf crossing a silhouette or a material boundary needs
+        // individual depth comparisons. Average visibility at the receiver.
+        lit += clearFogIntegral(beer, clearFrom, span.x);
+        lit += integrateFootprint(light, slice, cursor, heights, span, start, beer,
+          visibleSource * weight, importance, estimate);
+        clearFrom = span.y;
+      }
+      else
+      {
+        const float2 covered = fogShadowQueryRange(depths.y, heights.x, heights.y, span.x, span.y);
+        if (covered.y > covered.x)
+        {
+          lit += clearFogIntegral(beer, clearFrom, covered.x);
+          clearFrom = covered.y;
+        }
+      }
+      cursor += width;
+      if (cursor >= past) break;
+      width = cursor & (0u - cursor);
+      cursorT = next;
+    }
+    return weight * (lit + clearFogIntegral(beer, clearFrom, end - start));
+  }
+
+  static float3 integrate<Visibility : IAirLightVisibility>(AirArgs air, uint light, AtmosphereRay ray,
+    float start, BeerBeam beer, float3 visibleSource, float importance, inout FogScatterEstimate estimate)
+  {
+    const AirShadowGrid grid = AirShadowGrid(air, light);
+    const float2 plane = float2(dot(ray.direction, grid.u), dot(ray.direction, grid.v));
+    const float radialRate = length(plane) / grid.scale;
+    const float end = start + beer.length;
+    const float nearEnd = radialRate > 0.0f ? min(end, rcp(radialRate)) : end;
+    if (start >= nearEnd)
+      return integrateCameraFogBeam<Visibility>(air, light, ray, start, beer, visibleSource, importance, estimate);
+
+    const float angle = radialRate > 0.0f ? atan2(plane.y, plane.x) : 0.0f;
+    const float row = angle * (FOG_SHADOW_SLICES / (2.0f * 3.14159265359f)) - 0.5f;
+    const uint slice = uint(int(floor(row))) & (FOG_SHADOW_SLICES - 1);
+    const float f = frac(row);
+    const float dz = dot(ray.direction, grid.light);
+    float3 lit = integrateSlice(light, slice, 1.0f - f, radialRate, dz, start, nearEnd,
+      beer, visibleSource, importance, estimate);
+    lit += integrateSlice(light, (slice + 1) % FOG_SHADOW_SLICES, f, radialRate, dz, start, nearEnd,
+      beer, visibleSource, importance, estimate);
+    if (nearEnd < end)
+    {
+      const float length = end - nearEnd;
+      const BeerBeam tail = { length, beer.extinction, beer.prefix(length) };
+      const float3 entry = exp(-beer.extinction * (nearEnd - start));
+      lit += entry * integrateCameraFogBeam<Visibility>(air, light, ray, nearEnd, tail,
+        entry * visibleSource, importance, estimate);
+    }
+    return lit;
+  }
+};

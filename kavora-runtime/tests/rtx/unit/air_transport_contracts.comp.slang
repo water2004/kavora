@@ -5,6 +5,7 @@ import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/atmosphere.slang";
 import "rtx/algorithm/fog_medium.slang";
 import "rtx/algorithm/fog_shadow.slang";
+import "rtx/algorithm/fog_shadow_slices.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
 import "rtx/algorithm/cloud_lighting_cache.slang";
 import "rtx/algorithm/volume_optical_sampling.slang";
@@ -34,6 +35,7 @@ Sampler3D<float2>.Handle FixtureCloudChroma;
 #define CloudShadowSampler Sampler2DArray<float4>(FixtureCloudArray)
 #define CloudLocalLightSampler Sampler3D<float2>(FixtureCloudChroma)
 #include "rtx/algorithm/scene_air_shadow.slangh"
+#include "rtx/pass/gbuffer/camera_fog_beam.slangh"
 #undef AirShadowDepth
 #undef CloudBaseSampler
 #undef CloudDetailSampler
@@ -122,6 +124,22 @@ void fogShadowPrefix(uint index : SV_DispatchThreadID)
 }
 
 #ifndef FOG_CONTROL_CONTRACT
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cameraFogSlice(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 range = Origins[index]; // start, end, height slope, optical quantile
+  const float4 slice = Directions[index]; // radial rate, row, extinction, row weight
+  const float length = range.y - range.x;
+  const BeerBeam beer = { length, slice.zzz, volumeSourceIntegral(slice.zzz, length, exp(-slice.zzz * length)) };
+  FogScatterEstimate estimate = FogScatterEstimate(range.w);
+  const float3 lit = CameraFogBeam.integrateSlice(0, uint(slice.y), slice.w, slice.x, range.z,
+    range.x, range.y, beer, float3(1), 1, estimate);
+  const FogScatterSample material = estimate.sample();
+  Results[index] = float4(lit.x, material.weight.x, material.distance, 0);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void fogSky(uint index : SV_DispatchThreadID)
@@ -372,7 +390,8 @@ void fogLightSupport(uint index : SV_DispatchThreadID)
   AirLight light = Air.lights[0];
   light.directionToLight = float3(sqrt(saturate(1.0f - a.w * a.w)), a.w, 0);
   light.angularRadius = b.w;
-  Results[index] = float(airLightCanReachSegment(Air, light, a.xyz, b.xyz));
+  Results[index] = float4(float(airLightCanReachSegment(Air, light, a.xyz, b.xyz)),
+    float(fogShadowLightInView(Air, light, a.xyz)), 0, 0);
 }
 
 [shader("compute")]

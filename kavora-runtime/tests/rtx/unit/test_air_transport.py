@@ -457,6 +457,22 @@ def check_fog_light_support(probe):
     assert not possible[np.asarray(starts)[:, 3] == -.8].any()
     print("PASS finite sun/moon disks, local and long slant rays retain all illuminated points")
 
+    # A camera can see up to its horizon plus the horizon of a point at the
+    # top of the shell. That point sees a further top-shell horizon of sunlight.
+    top_angle = np.arccos(planet / (planet + args["atmosphereHeight"]))
+    starts, ends, lit = [], [], []
+    for altitude in (0, 1000, 60000, 150000):
+        observer = planet + args["lowerDepth"] + altitude * args["worldToKilometers"]
+        horizon = np.arccos(planet / observer) + 2 * top_angle
+        for radius in (0, .00465, .05):
+            for elevation in np.linspace(-np.pi / 2, 0, 31):
+                starts.append([0, altitude, 0, np.sin(elevation)])
+                ends.append([0, altitude, 0, radius])
+                lit.append(elevation + horizon + max(radius, 1e-6) >= 0)
+    built = probe.run("fogLightSupport", args, starts, ends)[:, 0, 1].astype(bool)
+    assert built[lit].all() and not built[0]
+    print("PASS camera shadow coverage through twilight and high-altitude views")
+
 
 def check_optical_path_reservoir(probe):
     count = 4096
@@ -474,6 +490,79 @@ def check_optical_path_reservoir(probe):
             np.testing.assert_allclose(frequency, expected, rtol=0, atol=.035)
         np.testing.assert_allclose(group[:, 2:].mean(axis=0) / [1, 2], 1, rtol=0, atol=.15)
     print("PASS optical fog reservoir over two lobes and two bounces, with temporal and spatial sampling")
+
+
+def check_camera_fog_slice(probe):
+    # Integrate the four individual shadow profiles independently. In particular,
+    # a receiver between a near leaf and a distant wall must see partial light.
+    rings = 128
+    edges = np.arange(rings + 1, dtype=float) / rings
+    radii = edges / (5 - 4 * edges)
+    nodes = np.zeros((2 * rings, 2), np.float32)
+    taps = np.full((rings, 4, 2), 40, np.float32)
+    taps[21, 0] = -40  # A single subcell opening.
+    taps[33:48, :2] = [-6, 8]
+    taps[58:85, :2] = [-4, -4]
+    taps[58:85, 2:] = [3, 3]
+    nodes[rings:, 0] = taps[:, :, 0].min(axis=1)
+    nodes[rings:, 1] = taps[:, :, 1].max(axis=1)
+    for node in range(rings - 1, 0, -1):
+        pair = nodes[2 * node:2 * node + 2]
+        nodes[node] = [min(pair[:, 0]), max(pair[:, 1])]
+    atlas = np.zeros((263, 2 * rings, 2), np.float32)
+    atlas[260] = nodes
+    atlas[261:] = taps.reshape(rings, 2, 2, 2).transpose(1, 0, 2, 3).reshape(2, 2 * rings, 2)
+    image = probe.device.create_texture(type=spy.TextureType.texture_2d_array, format=spy.Format.rg32_float,
+                                        width=2 * rings, height=len(atlas), array_length=2,
+                                        usage=spy.TextureUsage.shader_resource)
+    image.copy_from_numpy(atlas, layer=0)
+    paths, settings, expected = [], [], []
+    for rate in (0., 1/64, 1/140):
+        for dz in (-.8, 0., .71):
+            for start, end in ((0, 63), (.8, 7), (4, 35.125), (10.1, 10.6)):
+                sigma, weight = .05, .37
+                cuts = list(radii / rate) if rate else []
+                if dz:
+                    cuts.extend(np.unique(taps) / dz)
+                bounds = np.unique(np.clip([start, end, *cuts], start, end))
+                mid = .5 * (bounds[:-1] + bounds[1:])
+                ring = np.clip(np.searchsorted(radii, rate * mid, side="right") - 1, 0, rings - 1)
+                lo, hi = taps[ring, :, 0], taps[ring, :, 1]
+                measure = weight * np.exp(-sigma * (bounds[:-1] - start)) * -np.expm1(-sigma * np.diff(bounds)) / sigma
+                height = dz * mid[:, None]
+                lit = (height >= hi).mean(axis=1)
+                material = ((height >= lo) & (height < hi)).mean(axis=1)
+                for quantile in (.03125, .5, .96875):
+                    paths.append([start, end, dz, quantile])
+                    settings.append([rate, 0, sigma, weight])
+                    expected.append([measure @ lit, measure @ material])
+    actual = probe.run("cameraFogSlice", parameters(), paths, settings, shadow_depth=image)[:, 0]
+    np.testing.assert_allclose(actual[:, 0], np.asarray(expected)[:, 0], rtol=2e-5, atol=3e-6)
+    for row, (_, mass), (start, end, dz, _), (rate, _, sigma, _) in zip(actual, expected, paths, settings):
+        if mass == 0:
+            assert row[1] == 0
+            continue
+        depth = row[2]
+        ring = np.clip(np.searchsorted(radii, rate * depth, side="right") - 1, 0, rings - 1)
+        assert start <= depth <= end
+        weights = []
+        # At a shared boundary either cell can produce the same float32 position.
+        epsilon = 4 * abs(np.spacing(depth))
+        for cell in range(max(0, ring - 1), min(rings, ring + 2)) if rate else (0,):
+            for lo, hi in np.unique(taps[cell], axis=0):
+                if hi <= lo or (dz == 0 and not lo <= 0 < hi):
+                    continue
+                a, b = (max(start, radii[cell] / rate), min(end, radii[cell + 1] / rate)) if rate else (start, end)
+                if dz:
+                    near, far = sorted([lo / dz, hi / dz])
+                    a, b = max(a, near), min(b, far)
+                if b <= a or not a - epsilon <= depth <= b + epsilon:
+                    continue
+                tau = sigma * (b - a)
+                # The uniform thin-cell proposal retains its pointwise Beer weight.
+                weights.append(mass * tau * np.exp(-sigma * (depth - a)) / -np.expm1(-tau) if tau < .01 else mass)
+        assert np.any(np.isclose(row[1], weights, rtol=2e-5, atol=3e-6)), (row, weights)
+    print("PASS filtered camera shadows against four exhaustive Beer integrals, including partial openings and glass")
 
 
 def check_fog_shadow_prefix(probe):
@@ -559,6 +648,7 @@ def main():
     check_fog_shadow_prefix(probe)
     if options.fog_shadow_only:
         return
+    check_camera_fog_slice(probe)
     optical = [[8, 8, .5, 0], [8, 8, .5, 0], [8, 0, .5, 0], [8, 8, .5, 0]]
     rays = [[0, 0, 0, 0], [64, 0, 0, 0], [0, 0, 200, 0], [0, 0, 2048, 0]]
     fog = probe.run("fogSky", parameters(), optical, rays)[:, 0]

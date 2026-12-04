@@ -473,7 +473,7 @@ struct AirCloudShadowQuadrature
   }
 };
 
-float3 clearFogIntegral(BeerBeam beer, float begin, float end)
+public float3 clearFogIntegral(BeerBeam beer, float begin, float end)
 {
   const float length = end - begin;
   if (length <= 0.0f) return 0;
@@ -481,7 +481,7 @@ float3 clearFogIntegral(BeerBeam beer, float begin, float end)
   return begin == 0.0f ? lit : exp(-beer.extinction * begin) * lit;
 }
 
-float3 integrateCameraFogBeam<Visibility : IAirLightVisibility>(AirArgs air, uint light,
+public float3 integrateCameraFogBeam<Visibility : IAirLightVisibility>(AirArgs air, uint light,
   AtmosphereRay ray, float start, BeerBeam beer, float3 visibleSource, float importance,
   inout FogScatterEstimate estimate)
 {
@@ -511,11 +511,26 @@ float3 integrateCameraFogBeam<Visibility : IAirLightVisibility>(AirArgs air, uin
   return lit + clearFogIntegral(beer, pending.y, beer.length);
 }
 
+public interface ICameraFogBeam
+{
+  static float3 integrate<Visibility : IAirLightVisibility>(AirArgs air, uint light, AtmosphereRay ray,
+    float start, BeerBeam beer, float3 visibleSource, float importance, inout FogScatterEstimate estimate);
+};
+
+public struct SceneFogBeam : ICameraFogBeam
+{
+  public static float3 integrate<Visibility : IAirLightVisibility>(AirArgs air, uint light, AtmosphereRay ray,
+    float start, BeerBeam beer, float3 visibleSource, float importance, inout FogScatterEstimate estimate)
+  {
+    return integrateCameraFogBeam<Visibility>(air, light, ray, start, beer, visibleSource, importance, estimate);
+  }
+};
+
 // Air and fog share the view transmittance. Cloud shadow queries are anchored
 // to air cells; scene depth visibility is evaluated within the visible range.
 AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosphereFogRadiance, Visibility : IAirLightVisibility,
   let CollectFogLighting : bool, let CollectFogGuide : bool, let IntegrateFogSources : bool,
-  let CollectIndirectMoments : bool>(VolumeArgs args, FogRadiance fogRadiance,
+  let CollectIndirectMoments : bool, CameraBeam : ICameraFogBeam>(VolumeArgs args, FogRadiance fogRadiance,
   HazeRayGrid grid, AtmosphereRay ray, float rangeBegin, float rangeEnd, AirTables airTables,
   float3 prefixTransmission, inout FogScatterEstimate fogEstimate, inout AirCloudShadowQuadrature cloudShadow,
   inout float2 fogGuide, float proposalScale)
@@ -714,7 +729,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
               {
                 const float3 source = fogMedium.scattering * irradiance *
                   (beam * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]));
-                const float3 lit = integrateCameraFogBeam<Visibility>(args.air, light, ray, previous, beer,
+                const float3 lit = CameraBeam.integrate<Visibility>(args.air, light, ray, previous, beer,
                   prefixTransmission * result.transmittance * source, proposalScale, fogEstimate);
                 if (any(lit > 0.0f))
                   incoming += source * lit * Fog.directionalTransmission(args, position, celestial.directionToLight);
@@ -794,7 +809,7 @@ public interface IAtmosphereHaze
 
 public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmosphereFogRadiance,
   Visibility : IAirLightVisibility, let CollectFogLighting : bool = false, let IntegrateFogSources : bool = false,
-  let CollectIndirectMoments : bool = false> : IAtmosphereHaze
+  let CollectIndirectMoments : bool = false, CameraBeam : ICameraFogBeam = SceneFogBeam> : IAtmosphereHaze
 {
   FogRadiance fogRadiance;
   HazeRayGrid grid;
@@ -848,7 +863,7 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
     VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
     float3 prefixTransmission, inout FogScatterEstimate estimate, inout float2 fogGuide, float proposalScale = 1.0f)
   {
-    return integrateHazeRange<Fog, FogRadiance, Visibility, CollectFogLighting, CollectFogGuide, IntegrateFogSources, CollectIndirectMoments>(
+    return integrateHazeRange<Fog, FogRadiance, Visibility, CollectFogLighting, CollectFogGuide, IntegrateFogSources, CollectIndirectMoments, CameraBeam>(
       args, fogRadiance, grid, ray, begin, end, airTables, prefixTransmission, estimate, cloudShadow, fogGuide, proposalScale);
   }
 

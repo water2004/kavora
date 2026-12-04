@@ -48,6 +48,7 @@
 #include <rtx_shaders/volume_nrc_encode.h>
 #include <rtx_shaders/volume_nrc_predict.h>
 #include <rtx_shaders/air_shadow.h>
+#include <rtx_shaders/fog_shadow_slices.h>
 #include <rtx_shaders/generate_cloud_ambient.h>
 #include <rtx_shaders/generate_cloud_local_light.h>
 #include <rtx_shaders/generate_cloud_neural_light.h>
@@ -121,6 +122,17 @@ namespace dxvk {
     };
 
     PREWARM_SHADER_PIPELINE(AirShadowShader);
+
+    class FogShadowSlicesShader : public ManagedShader {
+      SHADER_SOURCE(FogShadowSlicesShader, VK_SHADER_STAGE_COMPUTE_BIT, fog_shadow_slices)
+      BINDLESS_ENABLED()
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        RW_TEXTURE2DARRAY(AIR_SHADOW_BUILD_BINDING)
+      END_PARAMETER()
+    };
+
+    PREWARM_SHADER_PIPELINE(FogShadowSlicesShader);
 
     class GenerateCloudSkyShader : public ManagedShader {
       SHADER_SOURCE(GenerateCloudSkyShader, VK_SHADER_STAGE_COMPUTE_BIT, generate_cloud_sky)
@@ -798,26 +810,34 @@ namespace dxvk {
     m_cloudLightingArgsValid = true;
   }
 
-  void RtxGlobalVolumetrics::dispatchAirShadows(RtxContext* ctx, const AirArgs& air) {
-    if (!air.enable) {
+  void RtxGlobalVolumetrics::dispatchAirShadows(RtxContext* ctx, const VolumeArgs& volume, bool cameraInAir) {
+    if (!volume.air.enable) {
       m_airShadowDepth.reset();
       return;
     }
-    ScopedGpuProfileZone(ctx, "Air shadow depth");
-    constexpr VkExtent3D extent { AIR_SHADOW_RESOLUTION, AIR_SHADOW_RESOLUTION + AIR_SHADOW_BOUND_ROWS, 1 };
-    if (!m_airShadowDepth.isValid()) {
+    const bool litFog = hasLitFog(volume);
+    const VkExtent3D extent { AIR_SHADOW_RESOLUTION, FOG_SHADOW_FIRST_ROW + (litFog ? FOG_SHADOW_ROWS : 0u), 1 };
+    if (!m_airShadowDepth.isValid() || m_airShadowDepth.image->info().extent.height != extent.height) {
       Rc<DxvkContext> resourceContext = ctx;
       m_airShadowDepth = Resources::createImageResource(resourceContext, "Air shadow depth", extent,
         VK_FORMAT_R32G32_SFLOAT, 2, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
     }
     ctx->bindCommonRayTracingResources();
     ctx->bindResourceView(AIR_SHADOW_BUILD_BINDING, m_airShadowDepth.view, nullptr);
-    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AirShadowShader::getShader());
-    ctx->dispatch(AIR_SHADOW_TILE_COUNT, AIR_SHADOW_TILE_COUNT, 2);
+    {
+      ScopedGpuProfileZone(ctx, "Air shadow depth");
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AirShadowShader::getShader());
+      ctx->dispatch(AIR_SHADOW_TILE_COUNT, AIR_SHADOW_TILE_COUNT, 2);
+    }
+    if (litFog && cameraInAir) {
+      ScopedGpuProfileZone(ctx, "Fog shadow slices");
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, FogShadowSlicesShader::getShader());
+      ctx->dispatch(FOG_SHADOW_SLICES, 1, 2);
+    }
   }
 
-  void RtxGlobalVolumetrics::dispatchCloudSky(RtxContext* ctx, const VolumeArgs& volume) {
-    dispatchAirShadows(ctx, volume.air);
+  void RtxGlobalVolumetrics::dispatchCloudSky(RtxContext* ctx, const VolumeArgs& volume, bool cameraInAir) {
+    dispatchAirShadows(ctx, volume, cameraInAir);
     const auto& clouds = volume.clouds;
     dispatchCloudLighting(ctx, clouds);
     if (!clouds.enable && !volume.air.enable) {

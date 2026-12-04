@@ -8,6 +8,7 @@ import "rtx/concept/surface_material/translucent_medium.slang";
 #include "rtx/concept/ray/ray.slangh"
 #include "rtx/algorithm/scene_air.slangh"
 #include "rtx/algorithm/scene_air_shadow.slangh"
+#include "rtx/pass/gbuffer/camera_fog_beam.slangh"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/utility/brdf.slangh"
 #include "rtx/utility/noise.slangh"
@@ -108,7 +109,7 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, HazeReceivers receiver
   sortHazeDepths(depths, end);
   const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, ray.direction);
   const float3 exteriorFog = hasLitFog(volume) && fog.y > fog.x ? evaluateFogSky(phase) : float3(0);
-  var haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, true>(
+  var haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, true, false, CameraFogBeam>(
     NeuralFogRadiance(VolumeFilteredRadiance), volume, ray, end, airTables, exteriorFog);
   const uint base = hazeColumnOffset(column);
   FogScatterEstimate estimate = FogScatterEstimate(ray.lightingSampleOffset);

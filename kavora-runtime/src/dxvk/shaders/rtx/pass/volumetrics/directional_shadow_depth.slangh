@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include "rtx/algorithm/visibility.slangh"
+import "rtx/algorithm/air_medium.slang";
+
+// Store the sunward-most opaque and transmitting intersections. On the
+// positive half-line this is the farthest hit, on the negative half the nearest.
+float2 directionalShadowHalf<let TowardLight : bool>(Ray ray, float2 interval)
+{
+  float2 depths = -floatMax;
+  if (interval.y <= interval.x) return depths;
+  ray.tMax = interval.y;
+  RayDesc desc = rayToRayDesc(ray);
+  desc.TMin = interval.x;
+  RayQuery<0> query = RayQuery<0>();
+  query.TraceRayInline(topLevelAS, TowardLight ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_NONE,
+    OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND | OBJECT_MASK_TRANSLUCENT, desc);
+  while (query.Proceed())
+  {
+    if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+    const float depth = TowardLight ? query.CandidateTriangleRayT() : -query.CandidateTriangleRayT();
+    if (TowardLight && depth <= depths.x) continue;
+    RayHitInfo hit;
+    RAY_HIT_INFO_CREATE_RAY_QUERY_CANDIDATE(hit, query)
+    const Surface surface = surfaces[calculateSurfaceIndex(hit)];
+    if (calculateMaterialType(hit) == surfaceMaterialTypeTranslucent ||
+        (!surface.isFullyOpaque && !surface.isBlendingDisabled))
+    {
+      depths.y = max(depths.y, depth);
+    }
+    // Terrain cutouts use the material alpha test without the primary-ray
+    // alpha-coverage flag. The map and the fog connection need the same holes.
+    else if ((surface.isFullyOpaque && !surface.isClipPlaneEnabled && surface.voxelCoverageLevel == 0) ||
+      all(handleVisibilityVertex<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(ray, hit, false) == 0.0f))
+    {
+      if (TowardLight) depths.x = depth;
+      else query.CommitNonOpaqueTriangleHit();
+    }
+  }
+  if (!TowardLight && query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) depths.x = -query.CommittedRayT();
+  return depths;
+}
+
+float2 atmosphericShadowDepth(AirArgs air, float3 offset, float3 towardLight)
+{
+  // Start in the shadow plane. Starting at the top of the atmosphere rounds
+  // away centimetres before a ray reaches nearby geometry, especially at dawn.
+  Ray ray = rayCreateEmpty();
+  ray.origin = cameraGetWorldPosition(cb.camera) + offset;
+  ray.direction = towardLight;
+  float2 depths = directionalShadowHalf<true>(ray, airInterval(air, ray.origin, ray.direction));
+  if (depths.x == -floatMax)
+  {
+    ray.direction = -towardLight;
+    depths = max(depths, directionalShadowHalf<false>(ray, airInterval(air, ray.origin, ray.direction)));
+  }
+  return float2(depths.x, depths.y > depths.x ? depths.y : -floatMax);
+}

@@ -285,7 +285,7 @@ namespace dxvk {
       const DxvkBufferSlice& counters, const DxvkBufferSlice& radiance);
     void updateVolumeNrc(class RtxContext* ctx, const DxvkBufferSlice& radiance);
     // Prepares shared cloud lighting and publishes sky radiance, transmittance and opacity moments.
-    void dispatchCloudSky(class RtxContext* ctx, const VolumeArgs& volume);
+    void dispatchCloudSky(class RtxContext* ctx, const VolumeArgs& volume, bool cameraInAir);
     Rc<DxvkImageView> getCloudLocalLight() const { return m_cloudLocalLight.view; }
     Rc<DxvkImageView> getCloudNeuralLight() const { return m_cloudNeuralLight.view; }
     Rc<DxvkImageView> getCloudAmbient() const { return m_cloudAmbient.view; }
@@ -305,7 +305,7 @@ namespace dxvk {
 
   private:
     void dispatchCloudLighting(class RtxContext* ctx, const CloudArgs& clouds);
-    void dispatchAirShadows(class RtxContext* ctx, const AirArgs& air);
+    void dispatchAirShadows(class RtxContext* ctx, const VolumeArgs& volume, bool cameraInAir);
     void dispatchVolumeSkySamples(class RtxContext* ctx, bool needsMoments);
     void allocateVolumeNrcImages(class RtxContext* ctx);
     void releaseVolumeNrc();
