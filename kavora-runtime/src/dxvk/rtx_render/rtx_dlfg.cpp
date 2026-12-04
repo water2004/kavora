@@ -179,7 +179,9 @@ namespace dxvk {
 
   static vk::PresenterDesc dlfgSwapchainDesc(DxvkContext* context, const vk::PresenterDesc& desc) {
     auto adjusted = desc;
-    adjusted.imageCount = context->dlfgInterpolatedFrameCount() + 1;
+    const uint32_t interpolatedFrames = context->dlfgInterpolatedFrameCount();
+    adjusted.imageCount = interpolatedFrames + 1;
+    adjusted.acquireBatchSize = std::max(1u, interpolatedFrames);
     return adjusted;
   }
 
@@ -196,7 +198,6 @@ namespace dxvk {
     , m_appRequestedImageCount(desc.imageCount)
     , m_backbufferIndex(0)
     , m_dlfgCommandLists(device.ptr(), 1 + kDLFGMaxInterpolatedFrames)
-    , m_blitCommandLists(device.ptr(), 1 + kDLFGMaxInterpolatedFrames)
     , m_presentPacingCommandLists(device.ptr(), kDLFGMaxInterpolatedFrames)
     , m_dlfgFrameEndSemaphore(m_device->getCommon()->metaDLFG().getFrameEndSemaphore())
     , m_dlfgPacerSemaphore(RtxSemaphore::createTimeline(m_device, "DLFG pacer CPU semaphore"))
@@ -292,13 +293,13 @@ namespace dxvk {
       assert(m_backbufferInFlight[acquiredImageIndex] == false);
       m_backbufferInFlight[acquiredImageIndex] = true;
 
-      m_presentQueue.push({ status, acquiredImageIndex, presentInfo, frameInterpolationInfo });
+      auto& job = m_presentQueue.emplace(PresentJob { status, acquiredImageIndex, presentInfo, frameInterpolationInfo });
+      auto& interpolatedFrames = job.frameInterpolation.interpolatedFrameCount;
+      interpolatedFrames = std::min(interpolatedFrames, m_maxAcquireBatchSize);
+      m_lastPresentFrameCount = interpolatedFrames + 1;
 
       m_presentThread.condWorkAvailable.notify_all();
     }
-
-    // stash the number of frames we will present, so the HUD can calculate FPS
-    m_lastPresentFrameCount = frameInterpolationInfo.interpolatedFrameCount + 1;
 
     return VK_EVENT_SET;
   }
@@ -454,7 +455,7 @@ namespace dxvk {
       return false;
     }
 
-    assert(swapchainImage.index < m_blitCommandLists.size());
+    assert(swapchainImage.index < m_swapchainReadySemaphores.size());
     swapchainImage.image = vk::Presenter::getImage(swapchainImage.index);
     swapchainImage.readySemaphore = m_swapchainReadySemaphores[swapchainImage.index]->handle();
     return true;
@@ -704,6 +705,10 @@ namespace dxvk {
       if (m_lastPresentStatus != VK_SUCCESS) {
         continue;
       }
+      if (!hasSwapChain()) {
+        m_lastPresentStatus = VK_ERROR_OUT_OF_DATE_KHR;
+        continue;
+      }
 
       SwapchainImage renderedSwapchainImage;
 
@@ -721,17 +726,6 @@ namespace dxvk {
 
       if (present.frameInterpolation.valid()) {
         ScopedCpuProfileZoneN("DLFG queue: interpolate");
-
-        // If the frame generation multiplier changed, the swapchain image count no longer matches.
-        // Return VK_ERROR_OUT_OF_DATE_KHR to force recreation. Checking here on the present thread
-        // (rather than on the CS thread) ensures no command list waits/signals or presents get
-        // submitted against the old swapchain semaphores.
-        const uint32_t neededSwapchainImages = present.frameInterpolation.interpolatedFrameCount + 1;
-        if (neededSwapchainImages > m_info.imageCount) {
-          m_lastPresentStatus = VK_ERROR_OUT_OF_DATE_KHR;
-          commandList->reset();
-          continue;
-        }
 
         PacerJob pacer;
 

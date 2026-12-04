@@ -123,10 +123,6 @@ namespace dxvk {
       m_fences.resize(numCmdLists);
     }
 
-    size_t size() const {
-      return m_commandLists.size();
-    }
-
   private:
     DxvkDevice* m_device;
     std::vector<Rc<DxvkDLFGCommandList>> m_commandLists;
@@ -237,7 +233,6 @@ namespace dxvk {
     std::atomic<VkResult> m_lastPresentStatus = VK_SUCCESS;
 
     DxvkDLFGCommandListArray m_dlfgCommandLists;
-    DxvkDLFGCommandListArray m_blitCommandLists;
     DxvkDLFGCommandListArray m_presentPacingCommandLists;
 
     void synchronize(std::unique_lock<dxvk::mutex>& lock);

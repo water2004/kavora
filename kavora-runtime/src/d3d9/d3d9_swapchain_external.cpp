@@ -278,7 +278,7 @@ namespace dxvk {
     if (!m_clientFrameView.ptr() || m_clientFrameView->image()->handle() != reinterpret_cast<VkImage>(frame.image)) {
       m_clientFrameView = borrowColor(frame.image);
     }
-    const bool vsync = frame.vsync != 0 && !m_context->isDLFGEnabled();
+    const bool vsync = frame.vsync != 0;
     const auto currentDisplay = display.prepareFrame(m_window, m_device->getCurrentFrameId(), false);
     const auto sourceDisplay = rtxFramePrepared ? m_clientDisplayFrame : currentDisplay;
     const VkExtent2D surfaceExtent {
@@ -292,7 +292,7 @@ namespace dxvk {
       m_vsync = vsync;
       CreatePresenter();
       recreated = true;
-    } else if (m_vsync != vsync || m_clientInterpolationCount != m_context->dlfgInterpolatedFrameCount() ||
+    } else if (m_vsync != vsync || m_swapchainInterpolationCount != m_context->dlfgInterpolatedFrameCount() ||
                m_clientSurfaceExtent != surfaceExtent || display.needsSurfaceRecreation(GetPresenter()->info().format)) {
       m_vsync = vsync;
       RecreateSwapChain(m_vsync);

@@ -209,6 +209,9 @@ namespace dxvk {
 
     bool                      m_dirty    = true;
     bool                      m_vsync    = true;
+    // NV-DXVK start: Frame generation reserves swapchain images for its interpolation batch.
+    uint32_t                  m_swapchainInterpolationCount = 0;
+    // NV-DXVK end
 
     bool                      m_dialog;
     bool                      m_lastDialog = false;
@@ -255,7 +258,6 @@ namespace dxvk {
     bool m_clientInterpolationHistory = false;
     uint32_t m_lastClientInterpolationFrame = 0;
     uint64_t m_clientPresentationEpoch = 0;
-    uint32_t m_clientInterpolationCount = 0;
     uint64_t m_clientSourceGeneration = 0;
     uint64_t m_clientOutputGeneration = 0;
     uint64_t m_displayMetadataGeneration = 0;

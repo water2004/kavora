@@ -297,7 +297,10 @@ namespace dxvk::vk {
     // NV-DXVK end
     m_info.presentMode  = pickPresentMode(modes.size(), modes.data(), desc.numPresentModes, desc.presentModes);
     m_info.imageExtent  = pickImageExtent(caps, desc.imageExtent);
-    m_info.imageCount   = pickImageCount(caps, m_info.presentMode, desc.imageCount);
+    // NV-DXVK start: Vulkan guarantees progress for up to S - M + 1 outstanding acquisitions.
+    const uint32_t batchImageCount = caps.minImageCount + desc.acquireBatchSize - 1;
+    m_info.imageCount   = pickImageCount(caps, m_info.presentMode, std::max(desc.imageCount, batchImageCount));
+    // NV-DXVK end
 
     // NV-DXVK start: App controlled FSE
     m_info.appOwnedFSE  = m_device.features.fullScreenExclusive && (desc.fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT);
@@ -419,6 +422,9 @@ namespace dxvk::vk {
     
     // Update actual image count
     m_info.imageCount = images.size();
+    // NV-DXVK start: Derive the batch limit from the images Vulkan actually allocated.
+    m_maxAcquireBatchSize = m_info.imageCount - caps.minImageCount + 1;
+    // NV-DXVK end
     m_images.resize(m_info.imageCount);
 
     for (uint32_t i = 0; i < m_info.imageCount; i++) {
@@ -711,7 +717,8 @@ namespace dxvk::vk {
   void Presenter::destroySwapchain() {
     releaseFullscreenExclusive();
 
-    // NV-DXVK start: DLFG host acquisition fence has no pending use after acquire returns.
+    // NV-DXVK start: DLFG acquisition state belongs to this swapchain.
+    m_maxAcquireBatchSize = 0;
     if (m_dlfgAcquireFence) {
       m_vkd->vkDestroyFence(m_vkd->device(), m_dlfgAcquireFence, nullptr);
       m_dlfgAcquireFence = VK_NULL_HANDLE;

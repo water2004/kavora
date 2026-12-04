@@ -53,6 +53,9 @@ namespace dxvk::vk {
   struct PresenterDesc {
     VkExtent2D          imageExtent;
     uint32_t            imageCount;
+    // NV-DXVK start: Frame generation acquires an image for each interpolation before presenting.
+    uint32_t            acquireBatchSize = 1;
+    // NV-DXVK end
     uint32_t            numFormats;
     VkSurfaceFormatKHR  formats[4];
     uint32_t            numPresentModes;
@@ -325,6 +328,7 @@ namespace dxvk::vk {
 
     // NV-DXVK start: DLFG acquires several images before submitting their GPU work.
     VkFence m_dlfgAcquireFence = VK_NULL_HANDLE;
+    uint32_t m_maxAcquireBatchSize = 0;
     // NV-DXVK end
 
     FpsLimiter m_fpsLimiter;

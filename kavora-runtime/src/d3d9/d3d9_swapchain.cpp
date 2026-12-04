@@ -536,6 +536,7 @@ namespace dxvk {
     // NV-DXVK start: DLFG integration
     m_dirty    |= GetPresenter() != nullptr &&
                   !GetPresenter()->hasSwapChain();
+    m_dirty    |= m_swapchainInterpolationCount != m_context->dlfgInterpolatedFrameCount();
     // NV-DXVK end
 
     m_vsync     = vsync;
@@ -1575,7 +1576,9 @@ namespace dxvk {
     presenterDesc.imageExtent     = GetPresentExtent();
     presenterDesc.imageCount      = PickImageCount(m_presentParams.BackBufferCount + 1);
     presenterDesc.numFormats      = PickFormats(EnumerateFormat(m_presentParams.BackBufferFormat), presenterDesc.formats);
-    presenterDesc.numPresentModes = PickPresentModes(dlfgEnabled ? false : m_vsync, presenterDesc.presentModes);
+    // NV-DXVK start: Honor the window's VSync request with either presenter.
+    presenterDesc.numPresentModes = PickPresentModes(m_vsync, presenterDesc.presentModes);
+    // NV-DXVK end
     presenterDesc.fullScreenExclusive = PickFullscreenMode();
 
     // NV-DXVK start: DLFG integration
@@ -1619,7 +1622,7 @@ namespace dxvk {
     m_clientInterpolationHistory = false;
     m_displayMetadataGeneration = 0;
     ++m_clientPresentationEpoch;
-    m_clientInterpolationCount = m_context->dlfgInterpolatedFrameCount();
+    m_swapchainInterpolationCount = m_context->dlfgInterpolatedFrameCount();
     // NV-DXVK end
 
     DxvkImageCreateInfo imageInfo;
@@ -1866,16 +1869,19 @@ namespace dxvk {
           BOOL                      Vsync,
           VkPresentModeKHR*         pDstModes) {
     uint32_t n = 0;
+    // NV-DXVK start: The owner of a shared Vulkan window supplies its present mode preference.
+    const auto tearFree = m_device->vkd()->ownsDevice() ? m_parent->GetOptions()->tearFree : Tristate::Auto;
 
     if (Vsync) {
-      if (m_parent->GetOptions()->tearFree == Tristate::False)
+      if (tearFree == Tristate::False)
         pDstModes[n++] = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
       pDstModes[n++] = VK_PRESENT_MODE_FIFO_KHR;
     } else {
-      if (m_parent->GetOptions()->tearFree != Tristate::True)
+      if (tearFree != Tristate::True)
         pDstModes[n++] = VK_PRESENT_MODE_IMMEDIATE_KHR;
       pDstModes[n++] = VK_PRESENT_MODE_MAILBOX_KHR;
     }
+    // NV-DXVK end
 
     return n;
   }
