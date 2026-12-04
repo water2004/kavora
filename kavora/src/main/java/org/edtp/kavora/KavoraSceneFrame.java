@@ -24,7 +24,7 @@ import org.edtp.kavora.particle.ParticleFramePipeline;
 import org.edtp.kavora.profiling.ProfileScope;
 import org.edtp.kavora.render.KavoraFramePresentation;
 import org.edtp.kavora.render.KavoraInterop;
-import org.edtp.kavora.render.OfflineScreenshotScreen;
+import org.edtp.kavora.render.OfflineScreenshot;
 import org.edtp.kavora.render.SceneAnimationClock;
 import org.edtp.kavora.sdk.RemixAPI;
 import org.edtp.kavora.sdk.RemixException;
@@ -77,7 +77,7 @@ final class KavoraSceneFrame {
         this.benchmarkController = benchmarkController;
     }
 
-    void renderAndSubmitFrame(long cameraUpdateNanos) {
+    void renderAndSubmitFrame(long cameraUpdateNanos, OfflineScreenshot screenshot) {
         if (!renderThreadNamed) {
             RemixAPI.tracyThreadName("Render");
             renderThreadNamed = true;
@@ -86,7 +86,6 @@ final class KavoraSceneFrame {
         perfTimer.beginFrame(interop);
 
         Minecraft client = Minecraft.getInstance();
-        OfflineScreenshotScreen screenshot = OfflineScreenshotScreen.active(client);
         boolean entityFrameClosed = false;
         try (ProfileScope frameScope = ProfileScope.begin("renderAndSubmitFrame")) {
             ClientLevel world = client.level;
@@ -202,7 +201,7 @@ final class KavoraSceneFrame {
             LOGGER.error("Remix error during frame render: {} (code: {})",
                 e.getMessage(), e.getErrorCode(), e);
         } catch (Exception e) {
-            if (screenshot != null && e instanceof RuntimeException failure) screenshot.fail(failure);
+            if (screenshot != null) screenshot.fail(e);
             LOGGER.error("Error during frame render", e);
         } finally {
             // In-place capture during vanilla's world render opens the entity frame before

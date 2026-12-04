@@ -9,35 +9,30 @@ import com.mojang.renderpearl.api.GpuFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import org.edtp.kavora.KavoraMod;
 import org.edtp.kavora.sdk.RemixAPI;
 import org.edtp.kavora.sdk.SubmitInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Takes a world-only, full-resolution PNG from the runtime's linear HDR accumulation. */
-public final class OfflineScreenshotScreen extends Screen {
-    private static final Logger LOGGER = LoggerFactory.getLogger(OfflineScreenshotScreen.class);
+public final class OfflineScreenshot {
+    private enum Phase { QUEUED, RENDERING, SAVING, FINISHED }
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(OfflineScreenshot.class);
     private static final String PROGRESS_KEY = "rtx.accumulation.offlineScreenshotProgress";
 
-    private final Screen parent;
+    private final Minecraft client;
     private final ClientLevel level;
     private final int samples;
     private final SubmitInfo replay = new SubmitInfo();
     private boolean snapshotSubmitted;
-    private boolean saving;
-    private boolean failed;
+    private Phase phase = Phase.QUEUED;
     private int completed;
-    private Button cancel;
 
-    private OfflineScreenshotScreen(Minecraft client, Screen parent, int targetHeight, int samples) {
-        super(text("title"));
-        this.parent = parent;
+    public OfflineScreenshot(Minecraft client, int targetHeight, int samples) {
+        this.client = client;
         this.level = client.level;
         this.samples = samples;
         var color = client.gameRenderer.mainRenderTarget().getColorTexture();
@@ -45,23 +40,18 @@ public final class OfflineScreenshotScreen extends Screen {
         replay.sceneWidth = Math.max(1, (int) Math.round((double) color.getWidth(0) * replay.sceneHeight / color.getHeight(0)));
     }
 
-    public static boolean canTake(Minecraft client) {
-        var renderer = KavoraMod.renderer;
-        return client.level != null && KavoraMod.isRtxEnabled() && renderer != null && renderer.isSceneReady();
-    }
-
-    public static void open(Minecraft client, Screen parent, int targetHeight, int samples) {
-        if (canTake(client)) client.gui.setScreen(new OfflineScreenshotScreen(client, parent, targetHeight, samples));
-    }
-
-    public static OfflineScreenshotScreen active(Minecraft client) {
-        return client.gui.screen() instanceof OfflineScreenshotScreen screen && screen.level == client.level
-                && !screen.saving && !screen.failed && KavoraMod.isRtxEnabled() ? screen : null;
-    }
-
+    public boolean inWorld() { return client.level == level; }
+    public boolean isRendering() { return phase == Phase.RENDERING; }
+    public boolean isFinished() { return phase == Phase.FINISHED; }
+    public boolean canCancel() { return phase == Phase.QUEUED || phase == Phase.RENDERING; }
     public int samples() { return samples; }
     public boolean hasSnapshot() { return snapshotSubmitted; }
     public SubmitInfo replay() { return replay; }
+
+    /** Present the HUD once before entering the reference renderer for the first sample. */
+    public void onPresented() {
+        if (phase == Phase.QUEUED) phase = Phase.RENDERING;
+    }
 
     public void setExtent(SubmitInfo scene) {
         scene.sceneWidth = replay.sceneWidth;
@@ -86,7 +76,6 @@ public final class OfflineScreenshotScreen extends Screen {
     }
 
     private void save(KavoraInterop images) {
-        var client = minecraft;
         var target = new TextureTarget("Kavora offline screenshot", replay.sceneWidth, replay.sceneHeight,
                 GpuFormat.RGBA16_FLOAT, null);
         try {
@@ -95,61 +84,34 @@ public final class OfflineScreenshotScreen extends Screen {
             }
             Screenshot.grab(client.gameDirectory, target, message -> client.execute(() -> {
                 target.destroyBuffers();
-                if (client.gui.screen() == this) client.gui.setScreen(null);
+                phase = Phase.FINISHED;
                 client.showDebugChat(message);
             }));
         } catch (RuntimeException failure) {
             target.destroyBuffers();
             throw failure;
         }
-        saving = true;
-        cancel.active = false;
+        phase = Phase.SAVING;
     }
 
-    public void fail(RuntimeException failure) {
+    public void fail(Exception failure) {
         LOGGER.error("Could not render offline screenshot", failure);
-        failed = true;
+        phase = Phase.FINISHED;
+        client.showDebugChat(text("failed"));
     }
 
-    @Override
-    protected void init() {
-        cancel = addRenderableWidget(Button.builder(CommonComponents.GUI_CANCEL, button -> onClose())
-                .bounds(width / 2 - 50, height / 2 + 32, 100, 20).build());
-        cancel.active = !saving;
-    }
-
-    @Override
-    public void tick() {
-        if (failed || minecraft.level != level || !KavoraMod.isRtxEnabled()) {
-            if (failed) minecraft.showDebugChat(text("failed"));
-            if (minecraft.gui.screen() == this) minecraft.gui.setScreen(parent);
-        }
-    }
-
-    @Override
-    public void onClose() {
-        if (!saving) minecraft.gui.setScreen(parent);
-    }
-
-    @Override
-    public boolean isPauseScreen() {
-        return false;
-    }
-
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor gui, int mouseX, int mouseY, float partialTick) {
-        int centerX = width / 2;
-        int centerY = height / 2;
-        int barWidth = Math.max(1, Math.min(220, width - 24));
+    public void extractProgress(GuiGraphicsExtractor gui) {
+        Component label = phase == Phase.SAVING ? text("saving")
+                : Component.translatable("kavora.screenshot.progress", completed, samples);
+        int centerX = gui.guiWidth() / 2;
+        int barY = gui.guiHeight() - 67;
+        int barWidth = Math.max(1, Math.min(180, gui.guiWidth() - 24));
         int barX = centerX - barWidth / 2;
         int filled = barWidth * Math.min(completed, samples) / samples;
-        gui.fill(barX - 8, centerY - 35, barX + barWidth + 8, centerY + 26, 0xd0101010);
-        gui.centeredText(font, text(saving ? "saving" : "rendering"), centerX, centerY - 26, 0xffffffff);
-        gui.fill(barX, centerY, barX + barWidth, centerY + 6, 0xff343434);
-        gui.fill(barX, centerY, barX + filled, centerY + 6, 0xff80c25a);
-        gui.centeredText(font, Component.translatable("kavora.screenshot.progress", completed, samples),
-                centerX, centerY + 12, 0xffdddddd);
-        super.extractRenderState(gui, mouseX, mouseY, partialTick);
+        gui.fill(barX - 6, barY - 16, barX + barWidth + 6, barY + 10, 0xd0101010);
+        gui.centeredText(client.font, label, centerX, barY - 12, 0xffffffff);
+        gui.fill(barX, barY, barX + barWidth, barY + 4, 0xff343434);
+        if (filled > 0) gui.fill(barX, barY, barX + filled, barY + 4, 0xff80c25a);
     }
 
     private static Component text(String key) {

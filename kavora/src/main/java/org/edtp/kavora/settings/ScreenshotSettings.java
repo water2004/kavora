@@ -8,10 +8,9 @@ import net.caffeinemc.mods.sodium.api.config.ConfigState;
 import net.caffeinemc.mods.sodium.api.config.option.Range;
 import net.caffeinemc.mods.sodium.api.config.structure.ConfigBuilder;
 import net.caffeinemc.mods.sodium.api.config.structure.OptionGroupBuilder;
-import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import org.edtp.kavora.render.OfflineScreenshotScreen;
+import org.edtp.kavora.KavoraMod;
 
 final class ScreenshotSettings {
     static final String RESOLUTION = "screenshotResolution";
@@ -55,9 +54,19 @@ final class ScreenshotSettings {
                         .setStorageHandler(KavoraVideoSettings::save))
                 .addOption(builder.createExternalButtonOption(id("capture"))
                         .setName(text("capture")).setTooltip(text("capture.tip"))
-                        .setScreenConsumer(parent -> OfflineScreenshotScreen.open(
-                                Minecraft.getInstance(), parent, resolution().height, samples()))
-                        .setEnabledProvider(state -> OfflineScreenshotScreen.canTake(Minecraft.getInstance()),
+                        .setScreenConsumer(parent -> {
+                            if (KavoraMod.renderer != null) {
+                                KavoraMod.renderer.takeOfflineScreenshot(resolution().height, samples());
+                            }
+                        })
+                        .setEnabledProvider(state -> KavoraMod.renderer != null && KavoraMod.renderer.canTakeOfflineScreenshot(),
+                                ConfigState.UPDATE_ON_REBUILD))
+                .addOption(builder.createExternalButtonOption(id("cancel"))
+                        .setName(text("cancel")).setTooltip(text("cancel.tip"))
+                        .setScreenConsumer(parent -> {
+                            if (KavoraMod.renderer != null) KavoraMod.renderer.cancelOfflineScreenshot();
+                        })
+                        .setEnabledProvider(state -> KavoraMod.renderer != null && KavoraMod.renderer.canCancelOfflineScreenshot(),
                                 ConfigState.UPDATE_ON_REBUILD));
     }
 

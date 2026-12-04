@@ -20,7 +20,7 @@ import org.edtp.kavora.asset.KavoraMeshStore;
 import org.edtp.kavora.asset.KavoraTextureStore;
 import org.edtp.kavora.benchmark.BenchmarkController;
 import org.edtp.kavora.render.KavoraInterop;
-import org.edtp.kavora.render.OfflineScreenshotScreen;
+import org.edtp.kavora.render.OfflineScreenshot;
 import org.edtp.kavora.render.KavoraFramePresentation;
 import org.edtp.kavora.render.RenderBackend;
 import org.edtp.kavora.light.LightManager;
@@ -56,6 +56,7 @@ import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.FirstPersonHandsAndItemsRenderer;
@@ -98,6 +99,7 @@ public class KavoraRenderer {
     private RenderBackend backend;
     private KavoraFramePresentation presentation;
     private KavoraSceneFrame sceneFrame;
+    private OfflineScreenshot offlineScreenshot;
 
     // Scene managers
     private ChunkManager chunkManager;
@@ -500,7 +502,7 @@ public class KavoraRenderer {
             return;
         }
         joinBurstHold.onFrame(System.nanoTime());
-        sceneFrame.renderAndSubmitFrame(cameraUpdateNanos);
+        sceneFrame.renderAndSubmitFrame(cameraUpdateNanos, activeOfflineScreenshot());
     }
 
     public void onMinecraftRenderFrameEnd(long fullFrameNanos) {
@@ -619,15 +621,53 @@ public class KavoraRenderer {
     }
     
     public void beginWindowRender() {
-        if (OfflineScreenshotScreen.active(Minecraft.getInstance()) == null) {
+        if (offlineScreenshot != null && (offlineScreenshot.isFinished()
+                || !offlineScreenshot.inWorld() || !KavoraMod.isRtxEnabled())) {
+            offlineScreenshot = null;
+        }
+        if (activeOfflineScreenshot() == null) {
             presentation.setOfflineScreenshotSamples(0);
         }
         presentation.beginWindowRender();
     }
 
+    public boolean canTakeOfflineScreenshot() {
+        return offlineScreenshot == null && Minecraft.getInstance().level != null
+                && KavoraMod.isRtxEnabled() && isSceneReady();
+    }
+
+    public void takeOfflineScreenshot(int height, int samples) {
+        if (!canTakeOfflineScreenshot()) return;
+        var client = Minecraft.getInstance();
+        offlineScreenshot = new OfflineScreenshot(client, height, samples);
+        client.gui.setScreen(null);
+    }
+
+    public boolean canCancelOfflineScreenshot() {
+        return offlineScreenshot != null && offlineScreenshot.canCancel();
+    }
+
+    public void cancelOfflineScreenshot() {
+        if (canCancelOfflineScreenshot()) offlineScreenshot = null;
+    }
+
+    public boolean isShowingOfflineScreenshot() {
+        return offlineScreenshot != null && offlineScreenshot.inWorld() && !offlineScreenshot.isFinished()
+                && KavoraMod.isRtxEnabled();
+    }
+
+    public void extractOfflineScreenshotProgress(GuiGraphicsExtractor graphics) {
+        if (isShowingOfflineScreenshot()) offlineScreenshot.extractProgress(graphics);
+    }
+
+    private OfflineScreenshot activeOfflineScreenshot() {
+        return offlineScreenshot != null && offlineScreenshot.isRendering() && offlineScreenshot.inWorld()
+                && KavoraMod.isRtxEnabled() ? offlineScreenshot : null;
+    }
+
     /** Replays the captured render scene without interfering with client ticks or server packets. */
     public boolean renderOfflineScreenshotFrame() {
-        var screenshot = OfflineScreenshotScreen.active(Minecraft.getInstance());
+        var screenshot = activeOfflineScreenshot();
         if (screenshot == null) {
             presentation.setOfflineScreenshotSamples(0);
             return false;
@@ -671,6 +711,7 @@ public class KavoraRenderer {
     /** Completes the runtime frame after Minecraft submits the shared-image release. */
     public void presentFrame(VulkanClientFrameInfo frame) {
         presentation.present(frame);
+        if (frame != null && offlineScreenshot != null) offlineScreenshot.onPresented();
     }
 
     /** Acquires runtime images even when disabled, then composites the world before screen effects and HUD. */
@@ -681,7 +722,7 @@ public class KavoraRenderer {
             if (!KavoraMod.isRtxEnabled() || !interop.blitColor(client.gameRenderer.mainRenderTarget().getColorTexture())) {
                 return false;
             }
-            var screenshot = OfflineScreenshotScreen.active(client);
+            var screenshot = activeOfflineScreenshot();
             if (screenshot != null && interop.isSceneReady()) screenshot.onComposited(remixApi, interop);
             return true;
         }
@@ -741,7 +782,7 @@ public class KavoraRenderer {
     public void captureBlockOutline(
             LevelRenderContext context,
             BlockOutlineRenderState outline) {
-        if (blockOutlinePass != null) {
+        if (blockOutlinePass != null && !isShowingOfflineScreenshot()) {
             blockOutlinePass.captureBlockOutline(context, outline);
         }
     }

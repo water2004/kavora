@@ -47,6 +47,7 @@
         "GameRendererMixin",
         "GuiGraphicsExtractorAccessor",
         "GuiRendererMixin",
+        "GuiScreenshotMixin",
         "HudMixin",
         "GlyphAtlasTextureMixin",
         "GrassColorsMixin",

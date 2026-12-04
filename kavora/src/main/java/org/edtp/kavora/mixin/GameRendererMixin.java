@@ -49,12 +49,19 @@ public abstract class GameRendererMixin {
             PoseStack matrices, SubmitNodeCollector submits, PlayerRenderState playerState,
             FirstPersonHandsAndItemsRenderState handsState) {
         KavoraRenderer renderer = KavoraMod.renderer;
+        if (renderer != null && renderer.isShowingOfflineScreenshot()) return;
         if (!KavoraMod.shouldCaptureFirstPersonModel()) {
             hands.submitHandsWithItems(tickDelta, matrices, submits, playerState, handsState);
             return;
         }
         renderer.captureFirstPersonModel(hands, tickDelta, matrices, Minecraft.getInstance().player,
                 playerState, RenderSystem.getModelViewStack());
+    }
+
+    @Inject(method = "render3dHud", at = @At("HEAD"), cancellable = true)
+    private void kavora$hideScreenEffectsForScreenshot(CallbackInfo ci) {
+        var renderer = KavoraMod.renderer;
+        if (renderer != null && renderer.isShowingOfflineScreenshot()) ci.cancel();
     }
 
     @Inject(method = "render3dHud", at = @At(value = "INVOKE",
