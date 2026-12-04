@@ -21,6 +21,8 @@
 */
 #pragma once
 
+#include <atomic>
+
 #include "dxvk_context.h"
 #include "rtx_frame_resources.h"
 #include "rtx_types.h"
@@ -86,6 +88,9 @@ namespace dxvk {
     void showStochasticAlphaBlendImguiSettings();
     void showDepthBasedFogImguiSettings();
 
+    void setOfflineScreenshotActive(bool active);
+    uint32_t offlineScreenshotFrames() const { return m_offlineScreenshotFrames.load(std::memory_order_relaxed); }
+
   private:
     Rc<DxvkBuffer> getCompositeConstantsBuffer();
     void createConstantsBuffer();
@@ -100,6 +105,8 @@ namespace dxvk {
 
     RtxAccumulation m_accumulation;
     bool m_enableAccumulation = false;
+    bool m_offlineScreenshotActive = false;
+    std::atomic<uint32_t> m_offlineScreenshotFrames { 0 };
 
     // Note: we need a separate resource for the accumulated output since last final output resource is aliased.
     // On the up-side this resource is only allocated when needed

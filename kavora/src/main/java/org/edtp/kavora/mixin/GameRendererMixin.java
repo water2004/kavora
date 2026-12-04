@@ -29,11 +29,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class GameRendererMixin {
     private ProfileScope kavora$guiScope;
 
-    @Inject(method = "renderLevel", at = @At("HEAD"))
+    @Inject(method = "renderLevel", at = @At("HEAD"), cancellable = true)
     private void kavora$prepareWorldResources(CallbackInfo ci) {
         KavoraRenderer renderer = KavoraMod.renderer;
         if (renderer != null && renderer.isInitialized()) {
             try (ProfileScope ignored = ProfileScope.begin("WorldRender.START")) {
+                if (renderer.renderOfflineScreenshotFrame()) {
+                    ci.cancel();
+                    return;
+                }
                 renderer.beginWorldRenderFrame();
             }
         }

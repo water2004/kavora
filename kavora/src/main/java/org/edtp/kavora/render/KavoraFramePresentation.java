@@ -33,6 +33,7 @@ public final class KavoraFramePresentation implements AutoCloseable {
     private final NativeMenuOverlay menu = new NativeMenuOverlay();
     private boolean submitted;
     private boolean renderingWindowFrame;
+    private boolean takingOfflineScreenshot;
 
     public KavoraFramePresentation(RemixAPI api, KavoraInterop images, long window) {
         this.api = api;
@@ -51,6 +52,17 @@ public final class KavoraFramePresentation implements AutoCloseable {
         } finally {
             submit.waterSimulation = null;
         }
+        submitted = true;
+    }
+
+    public void setOfflineScreenshotSamples(int samples) {
+        if (takingOfflineScreenshot == (samples > 0)) return;
+        api.setConfigVariable("rtx.accumulation.offlineScreenshotSamples", Integer.toString(samples));
+        takingOfflineScreenshot = samples > 0;
+    }
+
+    public void replayScene(SubmitInfo submit) {
+        api.submit(submit);
         submitted = true;
     }
 

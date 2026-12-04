@@ -256,6 +256,13 @@ namespace dxvk {
     return RtxOptions::useDenoiserReferenceMode();
   }
 
+  void CompositePass::setOfflineScreenshotActive(bool active) {
+    if (active || m_offlineScreenshotActive)
+      m_accumulation.resetNumAccumulatedFrames();
+    m_offlineScreenshotActive = active;
+    m_offlineScreenshotFrames.store(0, std::memory_order_relaxed);
+  }
+
   void CompositePass::onFrameBegin(
   Rc<DxvkContext>& ctx,
   const FrameBeginContext& frameBeginCtx) {
@@ -264,8 +271,6 @@ namespace dxvk {
 
     // Accumulation per-frame setup
     {
-      const bool enableAccumulationChanged = m_enableAccumulation != enableAccumulation();
-
       // Ensure consistent state during frame due to RTX_OPTIONs changing asynchronously
       m_enableAccumulation = enableAccumulation();
 
@@ -275,17 +280,16 @@ namespace dxvk {
         RtxOptions::Accumulation::resetOnCameraTransformChange());
 
       // Create/release accumulation buffer when needed
-      if (enableAccumulationChanged) {
-        if (m_enableAccumulation) {
-          m_accumulatedFinalOutput = Resources::createImageResource(ctx, "accumulated final output", frameBeginCtx.downscaledExtent, VK_FORMAT_R32G32B32A32_SFLOAT);
-        } else {
-          m_accumulatedFinalOutput.reset();
-        }
+      if (!m_enableAccumulation) {
+        m_accumulatedFinalOutput.reset();
+      } else if (m_accumulatedFinalOutput.image == nullptr) {
+        m_accumulatedFinalOutput = Resources::createImageResource(ctx, "accumulated final output", frameBeginCtx.downscaledExtent, VK_FORMAT_R32G32B32A32_SFLOAT);
       }
     }
   }
 
   void CompositePass::createDownscaledResource(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent) {
+    m_accumulatedFinalOutput.reset();
     m_accumulation.resetNumAccumulatedFrames();
   }
 
@@ -494,5 +498,7 @@ namespace dxvk {
 
     // End frame from Composite Pass's perspective
     m_accumulation.onFrameEnd();
+    if (m_offlineScreenshotActive)
+      m_offlineScreenshotFrames.store(m_accumulation.accumulatedFrames(), std::memory_order_relaxed);
   }
 } // namespace dxvk

@@ -38,6 +38,7 @@ namespace dxvk {
     void initAccumulationArgs(AccumulationBlendMode accumulationBlendMode, AccumulationArgs& args);
     void showImguiSettings(RtxOption<uint32_t>& numberOfFramesToAccumulate, RtxOption<AccumulationBlendMode>& accumulationBlendMode, RtxOption<bool>& resetOnCameraTransformChange);
     void resetNumAccumulatedFrames();
+    uint32_t accumulatedFrames() const { return m_numAccumulatedFrames; }
 
   private:
 

@@ -20,6 +20,7 @@ import org.edtp.kavora.asset.KavoraMeshStore;
 import org.edtp.kavora.asset.KavoraTextureStore;
 import org.edtp.kavora.benchmark.BenchmarkController;
 import org.edtp.kavora.render.KavoraInterop;
+import org.edtp.kavora.render.OfflineScreenshotScreen;
 import org.edtp.kavora.render.KavoraFramePresentation;
 import org.edtp.kavora.render.RenderBackend;
 import org.edtp.kavora.light.LightManager;
@@ -618,7 +619,34 @@ public class KavoraRenderer {
     }
     
     public void beginWindowRender() {
+        if (OfflineScreenshotScreen.active(Minecraft.getInstance()) == null) {
+            presentation.setOfflineScreenshotSamples(0);
+        }
         presentation.beginWindowRender();
+    }
+
+    /** Replays the captured render scene without interfering with client ticks or server packets. */
+    public boolean renderOfflineScreenshotFrame() {
+        var screenshot = OfflineScreenshotScreen.active(Minecraft.getInstance());
+        if (screenshot == null) {
+            presentation.setOfflineScreenshotSamples(0);
+            return false;
+        }
+        if (pendingTextureReload) {
+            screenshot.fail(new IllegalStateException("Render resources changed during offline screenshot"));
+            presentation.setOfflineScreenshotSamples(0);
+            return false;
+        }
+        try {
+            presentation.setOfflineScreenshotSamples(screenshot.samples());
+            if (screenshot.hasSnapshot()) {
+                presentation.replayScene(screenshot.replay());
+                compositeFrameColor();
+            }
+        } catch (RuntimeException failure) {
+            screenshot.fail(failure);
+        }
+        return screenshot.hasSnapshot();
     }
 
     public void endWindowRender() {
@@ -649,8 +677,13 @@ public class KavoraRenderer {
     public boolean compositeFrameColor() {
         try (ProfileScope ignored = ProfileScope.begin("Interop.RemixToClient")) {
             presentation.acquireImages();
-            return KavoraMod.isRtxEnabled() && interop.blitColor(
-                    Minecraft.getInstance().gameRenderer.mainRenderTarget().getColorTexture());
+            var client = Minecraft.getInstance();
+            if (!KavoraMod.isRtxEnabled() || !interop.blitColor(client.gameRenderer.mainRenderTarget().getColorTexture())) {
+                return false;
+            }
+            var screenshot = OfflineScreenshotScreen.active(client);
+            if (screenshot != null && interop.isSceneReady()) screenshot.onComposited(remixApi, interop);
+            return true;
         }
     }
 

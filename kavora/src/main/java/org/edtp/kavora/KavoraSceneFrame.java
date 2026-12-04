@@ -24,6 +24,7 @@ import org.edtp.kavora.particle.ParticleFramePipeline;
 import org.edtp.kavora.profiling.ProfileScope;
 import org.edtp.kavora.render.KavoraFramePresentation;
 import org.edtp.kavora.render.KavoraInterop;
+import org.edtp.kavora.render.OfflineScreenshotScreen;
 import org.edtp.kavora.render.SceneAnimationClock;
 import org.edtp.kavora.sdk.RemixAPI;
 import org.edtp.kavora.sdk.RemixException;
@@ -84,9 +85,10 @@ final class KavoraSceneFrame {
 
         perfTimer.beginFrame(interop);
 
+        Minecraft client = Minecraft.getInstance();
+        OfflineScreenshotScreen screenshot = OfflineScreenshotScreen.active(client);
         boolean entityFrameClosed = false;
         try (ProfileScope frameScope = ProfileScope.begin("renderAndSubmitFrame")) {
-            Minecraft client = Minecraft.getInstance();
             ClientLevel world = client.level;
 
             if (world == null || client.gameRenderer == null) {
@@ -182,11 +184,13 @@ final class KavoraSceneFrame {
                 var color = client.gameRenderer.mainRenderTarget().getColorTexture();
                 scene.sceneWidth = color.getWidth(0);
                 scene.sceneHeight = color.getHeight(0);
+                if (screenshot != null) screenshot.setExtent(scene);
                 SceneEffectSchedule.beforeSubmit(effects, scene, world, cameraPos, tickDelta);
                 double waterTime = ((SceneAnimationClock) world).kavora$animationTicks()
                         + (double) client.getDeltaTracker().getGameTimeDeltaPartialTick(false);
                 scene.waterTimeUs = Math.round(benchmarkController.animationGameTime(waterTime) * 50_000.0);
                 presentation.submitScene(scene);
+                if (screenshot != null) screenshot.sceneSubmitted();
             } finally {
                 perfTimer.end(perfTimer.perfSubmit);
             }
@@ -194,9 +198,11 @@ final class KavoraSceneFrame {
             SceneEffectSchedule.afterSubmit(effects, scene, world);
 
         } catch (RemixException e) {
+            if (screenshot != null) screenshot.fail(e);
             LOGGER.error("Remix error during frame render: {} (code: {})",
                 e.getMessage(), e.getErrorCode(), e);
         } catch (Exception e) {
+            if (screenshot != null && e instanceof RuntimeException failure) screenshot.fail(failure);
             LOGGER.error("Error during frame render", e);
         } finally {
             // In-place capture during vanilla's world render opens the entity frame before

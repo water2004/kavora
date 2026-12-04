@@ -26,6 +26,8 @@
 
 #include "rtx_asset_data_manager.h"
 #include "rtx_asset_replacer.h"
+#include "rtx_animation_time.h"
+#include "rtx_composite.h"
 #include "rtx_light_manager.h"
 #include "rtx_objectpicking.h"
 #include "rtx_option.h"
@@ -71,6 +73,7 @@
 #include <unordered_set>
 #include <limits>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 
 namespace dxvk {
@@ -1351,6 +1354,8 @@ namespace {
 
   namespace {
     void setExternalSceneOrigin(dxvk::DxvkContext* ctx, ivec2 origin);
+
+    #include "rtx_remix_screenshot.inl"
   }
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetupCamera(
@@ -1372,11 +1377,8 @@ namespace {
       const_cast<bool&>(dxvk::RtxOptions::enableNearPlaneOverride()) = false;
     }
     remixDevice->EmitCs([cRtCamera = convert::toRtCamera(*info)](dxvk::DxvkContext* ctx) {
-      if (cRtCamera.sceneOrigin)
-        setExternalSceneOrigin(ctx, *cRtCamera.sceneOrigin);
-      static_cast<dxvk::RtxContext*>(ctx)->prepareScreenResolution();
-      ctx->getCommonObjects()->getSceneManager().getCameraManager()
-        .processExternalCamera(cRtCamera.type, cRtCamera.worldToView, cRtCamera.viewToProjection);
+      s_offlineScreenshot.record(cRtCamera);
+      submitExternalCamera(ctx, cRtCamera);
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
@@ -1434,6 +1436,7 @@ namespace {
 
     std::lock_guard lock { s_mutex };
     remixDevice->EmitCs<false>([cRtDrawState = std::move(drawState)](dxvk::DxvkContext* dxvkCtx) mutable {
+      s_offlineScreenshot.record(*cRtDrawState);
       auto* ctx = static_cast<dxvk::RtxContext*>(dxvkCtx);
       ctx->commitExternalGeometryToRT(*cRtDrawState);
     });
@@ -1647,6 +1650,7 @@ namespace {
     // async load
     std::lock_guard lock { s_mutex };
     remixDevice->EmitCs([lightHandle](dxvk::DxvkContext* ctx) {
+      s_offlineScreenshot.record(lightHandle);
       auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
       lightMgr.addExternalLightInstance(lightHandle);
     });
@@ -1654,13 +1658,9 @@ namespace {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
-  remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* key, const char* value) {
-    std::lock_guard lock { s_mutex };
-    return dxvk::remixapi_config::setVariable(key, value);
-  }
-
   remixapi_ErrorCode REMIXAPI_CALL remixapi_GetConfigVariableResolved(remixapi_ConfigVariableResolvedInfo* info) {
-    if (info && info->key && dxvk::DxvkDisplayOutput::isStatusKey(info->key)) {
+    const bool screenshotProgress = info && info->key && info->key == OfflineScreenshot::progressKey;
+    if (info && info->key && (screenshotProgress || dxvk::DxvkDisplayOutput::isStatusKey(info->key))) {
       if (info->sType != REMIXAPI_STRUCT_TYPE_CONFIG_VARIABLE_RESOLVED_INFO) {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
@@ -1669,8 +1669,12 @@ namespace {
       if (!device) {
         return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
       }
+      auto* common = device->GetDXVKDevice()->getCommon();
+      if (screenshotProgress) {
+        return dxvk::remixapi_config::getResolved(info, std::to_string(common->metaComposite().offlineScreenshotFrames()));
+      }
       std::string value;
-      if (!device->GetDXVKDevice()->getCommon()->displayOutput().readStatus(info->key, value)) {
+      if (!common->displayOutput().readStatus(info->key, value)) {
         return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
       }
       return dxvk::remixapi_config::getResolved(info, value);
@@ -1685,9 +1689,9 @@ namespace {
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
     }
     remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-    device->EmitCs([&result, task = std::move(task)](dxvk::DxvkContext*) mutable {
+    device->EmitCs([&result, task = std::move(task)](dxvk::DxvkContext* ctx) mutable {
       try {
-        result = task();
+        result = task(ctx);
       } catch (const std::exception& error) {
         dxvk::Logger::err(error.what());
         result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
@@ -1699,19 +1703,40 @@ namespace {
     device->SynchronizeCsThread();
     return result;
   }
+
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* key, const char* value) {
+    if (key && key == OfflineScreenshot::samplesKey) {
+      if (!value)
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      const std::string_view input(value);
+      uint32_t samples;
+      const auto [end, error] = std::from_chars(input.data(), input.data() + input.size(), samples);
+      if (error != std::errc{} || end != input.data() + input.size() || samples > OfflineScreenshot::maxSamples)
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      return runConfigLayerTask([samples](dxvk::DxvkContext* ctx) {
+        if (samples)
+          return s_offlineScreenshot.start(ctx, samples);
+        s_offlineScreenshot.stop(ctx);
+        return REMIXAPI_ERROR_CODE_SUCCESS;
+      });
+    }
+    std::lock_guard lock { s_mutex };
+    return dxvk::remixapi_config::setVariable(key, value);
+  }
+
   remixapi_ErrorCode REMIXAPI_CALL remixapi_AcquireConfigLayer(const char* path, float priority, float threshold, remixapi_ConfigLayerHandle* handle) {
     if (!path || !handle || !std::isfinite(priority) || !std::isfinite(threshold)) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
-    return runConfigLayerTask([path = std::string(path), priority, threshold, handle] {
+    return runConfigLayerTask([path = std::string(path), priority, threshold, handle](dxvk::DxvkContext*) {
       return dxvk::remixapi_config::acquireLayer(path.c_str(), priority, threshold, handle);
     });
   }
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigLayerBlending(remixapi_ConfigLayerHandle handle, float strength, float threshold) {
-    return runConfigLayerTask([=] { return dxvk::remixapi_config::setLayerBlending(handle, strength, threshold); });
+    return runConfigLayerTask([=](dxvk::DxvkContext*) { return dxvk::remixapi_config::setLayerBlending(handle, strength, threshold); });
   }
   remixapi_ErrorCode REMIXAPI_CALL remixapi_ReleaseConfigLayer(remixapi_ConfigLayerHandle handle) {
-    return runConfigLayerTask([=] { return dxvk::remixapi_config::releaseLayer(handle); });
+    return runConfigLayerTask([=](dxvk::DxvkContext*) { return dxvk::remixapi_config::releaseLayer(handle); });
   }
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_pick_RequestObjectPicking(
@@ -2233,6 +2258,7 @@ namespace {
     resetRetainedSceneHandles();
     if (s_dxvkDevice) {
       s_dxvkDevice->EmitCs([](dxvk::DxvkContext* ctx) {
+        s_offlineScreenshot.stop(ctx);
         clearRetainedSceneInstances(ctx);
         dxvk::remixapi_config::releaseAllLayers();
       });
@@ -2357,10 +2383,13 @@ namespace {
     device->EmitCs([origin = rainGround ? ivec2(rainGround->originX, rainGround->originZ) : ivec2{},
         rain = rainGround ? rainGround->rain : 0.0f, waterTimeUs](dxvk::DxvkContext* ctx) {
       auto* common = ctx->getCommonObjects();
-      if (waterTimeUs >= 0) {
-        common->waterSimulation().setSceneTime(waterTimeUs);
+      if (!s_offlineScreenshot.isReplaying()) {
+        if (waterTimeUs >= 0) {
+          common->waterSimulation().setSceneTime(waterTimeUs);
+        }
+        common->getSceneManager().setRainGround(origin, rain);
       }
-      common->getSceneManager().setRainGround(origin, rain);
+      s_offlineScreenshot.submit(ctx);
       replayRetainedSceneInstances(ctx);
     });
     if (sceneExtent) {
