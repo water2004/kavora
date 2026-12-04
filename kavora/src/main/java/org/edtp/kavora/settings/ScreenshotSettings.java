@@ -2,26 +2,22 @@
  * SPDX-FileCopyrightText: 2026 Kavora contributors
  * SPDX-License-Identifier: Apache-2.0
  */
-package org.edtp.kavora.screenshot;
+package org.edtp.kavora.settings;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import net.caffeinemc.mods.sodium.api.config.ConfigEntryPoint;
 import net.caffeinemc.mods.sodium.api.config.ConfigState;
 import net.caffeinemc.mods.sodium.api.config.StorageEventHandler;
 import net.caffeinemc.mods.sodium.api.config.option.Range;
 import net.caffeinemc.mods.sodium.api.config.structure.ConfigBuilder;
 import net.caffeinemc.mods.sodium.api.config.structure.OptionGroupBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.OptionPageBuilder;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import org.edtp.kavora.KavoraMod;
-import org.edtp.kavora.settings.KavoraQualityPresets;
-import org.edtp.kavora.settings.KavoraSettings;
-import org.edtp.kavora.settings.KavoraSettingsScreen;
-import org.edtp.kavora.settings.KavoraSettingsStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.io.IOException;
@@ -29,7 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-public final class ScreenshotSettings implements ConfigEntryPoint {
+final class ScreenshotSettings {
     private static final Logger LOGGER = LoggerFactory.getLogger(ScreenshotSettings.class);
     private static final int DEFAULT_SAMPLES = 128;
     private static final Range SAMPLE_RANGE = new Range(16, 512, 16);
@@ -40,12 +36,9 @@ public final class ScreenshotSettings implements ConfigEntryPoint {
     private int samples = DEFAULT_SAMPLES;
     private KavoraSettings quality;
 
-    @Override
-    public void registerConfigLate(ConfigBuilder builder) {
+    OptionPageBuilder page(ConfigBuilder builder) {
         load();
-        builder.registerOwnModOptions().setName("Kavora Screenshots")
-                .setColorTheme(builder.createColorTheme().setBaseThemeRGB(0x76B900))
-                .addPage(builder.createOptionPage().setName(text("title")).addOptionGroup(options(builder)));
+        return builder.createOptionPage().setName(text("title")).addOptionGroup(options(builder));
     }
 
     enum Resolution {
@@ -150,10 +143,10 @@ public final class ScreenshotSettings implements ConfigEntryPoint {
     }
 
     private static Identifier id(String key) {
-        return Identifier.fromNamespaceAndPath("kavora-screenshot", key);
+        return Identifier.fromNamespaceAndPath("kavora", "screenshot." + key);
     }
 
-    static Component text(String key) {
+    private static Component text(String key) {
         return Component.translatable("kavora.screenshot." + key);
     }
 }

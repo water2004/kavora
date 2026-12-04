@@ -112,6 +112,7 @@ public final class KavoraSodiumConfig implements ConfigEntryPoint {
                 .setStorageHandler(VIDEO_STORAGE)
                 .setEnabled(false).setControlHiddenWhenDisabled(false));
         mod.addPage(builder.createOptionPage().setName(displayText("title")).addOptionGroup(display));
+        mod.addPage(new ScreenshotSettings().page(builder));
 
         KavoraSettings settings = KavoraMod.getRtxSettings();
         if (settings != null) {

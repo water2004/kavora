@@ -36,7 +36,7 @@ git submodule update --init --recursive
 
 主模组通过 Gradle 项目依赖使用 Java SDK，并将其类直接放进主模组 JAR。远景附加包只编译依赖主模组的扩展接口，不嵌入主模组。Sodium、Fabric API 和 Fabric Loader 始终是外部依赖。
 
-离线截图需要将同版本的 `Kavora-screenshot` 和主模组一起装进客户端的 `mods/`。在视频设置的 **Kavora Screenshots** 页设置图片尺寸、采样帧数和截图画质。截图画质与游玩设置独立保存，PNG 写入游戏的 `screenshots/`。
+在视频设置的 **Kavora → 离线截图** 页设置图片尺寸、采样帧数和截图画质。截图画质与游玩设置独立保存，PNG 写入游戏的 `screenshots/`。
 
 `build` 不等于完整发行包。主模组的完整 JAR 由 `:kavora:packageJar` 生成，`verifyPackageJar` 检查运行时、资源、来源记录和许可证是否齐全。`release` 不启动游戏，也不自动运行 GPU 测试。
 
