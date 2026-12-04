@@ -1,0 +1,14 @@
+{
+  "kavora.screenshot.title": "Offline Screenshot",
+  "kavora.screenshot.resolution": "Screenshot Resolution",
+  "kavora.screenshot.resolution.current": "Current Window",
+  "kavora.screenshot.resolution.tip": "Sets the image height in pixels while keeping the window's aspect ratio.",
+  "kavora.screenshot.samples": "Accumulated Frames",
+  "kavora.screenshot.samples.tip": "Accumulating more path-traced samples reduces noise and takes longer.",
+  "kavora.screenshot.quality": "Screenshot Quality",
+  "kavora.screenshot.quality.tip": "Sets the quality preset and its editable controls for offline screenshots.",
+  "kavora.screenshot.capture": "Take Offline Screenshot",
+  "kavora.screenshot.capture.tip": "Captures the current scene as a high-quality image without the HUD and saves it to the game's screenshots folder.",
+  "kavora.screenshot.cancel": "Cancel Offline Screenshot",
+  "kavora.screenshot.cancel.tip": "Stops the current capture and discards the accumulated samples."
+}

@@ -21,6 +21,7 @@ namespace dxvk {
         RW_TEXTURE2D(0)
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(GenerateNightSkyShader);
 
     class GenerateEndBackgroundShader : public ManagedShader {
       SHADER_SOURCE(GenerateEndBackgroundShader, VK_SHADER_STAGE_COMPUTE_BIT, generate_end_background)
@@ -28,6 +29,7 @@ namespace dxvk {
         RW_TEXTURE2D(0)
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(GenerateEndBackgroundShader);
 
     float randomMeteor(uint32_t value) {
       value ^= value >> 16;

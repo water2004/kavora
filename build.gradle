@@ -21,7 +21,7 @@ def includeDlss5 = providers.gradleProperty('arch').orElse('win64').get() == 'wi
 tasks.register('package') {
     group = 'build'
     description = 'Packages the Minecraft mod and its optional add-ons.'
-    dependsOn ':kavora:verifyPackageJar', ':kavora-horizon:fabric:verifyAddonArtifact'
+    dependsOn ':kavora:verifyPackageJar', ':kavora-horizon:fabric:verifyAddonArtifact', ':kavora:verifyScreenshotJar'
     if (includeDlss5) {
         dependsOn ':kavora:verifyDlss5Jar'
     }
@@ -30,10 +30,12 @@ tasks.register('release', Sync) {
     group = 'distribution'
     description = 'Copies the verified installable JARs to dist/.'
     dependsOn 'package', ':kavora:sourcesJar', ':kavora-sdk:sourcesJar',
-            ':kavora-sdk:jar', ':kavora-horizon:fabric:sourcesJar'
+            ':kavora-sdk:jar', ':kavora-horizon:fabric:sourcesJar', ':kavora:screenshotSourcesJar'
     def versionSuffix = "-${project.version}"
     from({ project(':kavora').tasks.named('packageJar').get().archiveFile.get().asFile }) { rename { "Kavora${versionSuffix}.jar" } }
     from({ project(':kavora-horizon:fabric').tasks.named('jar').get().archiveFile.get().asFile }) { rename { "Kavora-horizon${versionSuffix}.jar" } }
+    from({ project(':kavora').tasks.named('screenshotJar').get().archiveFile.get().asFile })
+    from({ project(':kavora').tasks.named('screenshotSourcesJar').get().archiveFile.get().asFile })
     if (includeDlss5) {
         from({ project(':kavora').tasks.named('dlss5Jar').get().archiveFile.get().asFile })
     }

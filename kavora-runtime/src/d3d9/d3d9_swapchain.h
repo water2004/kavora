@@ -380,6 +380,7 @@ namespace dxvk {
     uint64_t m_clientFrameConsumedValue = 0;
     DxvkFrameInterpolationInfo m_clientFrameInterpolation {};
     DxvkDisplayFrame m_clientDisplayFrame {};
+    std::optional<DxvkDisplayFrame> m_lastInteropSceneDisplay;
     VkExtent2D m_clientSurfaceExtent {};
     void prepareInteropImages(const Rc<DxvkImage>& color, const Rc<DxvkImage>& depth);
     // NV-DXVK end

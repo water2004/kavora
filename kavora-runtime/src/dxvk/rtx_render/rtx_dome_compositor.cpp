@@ -31,6 +31,20 @@ namespace dxvk {
           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT },
       END_REFLECTED_PARAMETER(checkDomeCompositeSlots)
     };
+    PREWARM_SHADER_PIPELINE(DomeCompositeShader);
+
+    Rc<DxvkShader> getDomeNightShader(bool endScene) {
+      return endScene
+        ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, DomeCompositeShader, dome_composite_end)
+        : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, DomeCompositeShader, dome_composite_night);
+    }
+
+    struct DomeNightPipelinePrewarmer {
+      DomeNightPipelinePrewarmer() {
+        AutoShaderPipelinePrewarmer::registerComputeShaderForPrewarm([] { return getDomeNightShader(false); });
+        AutoShaderPipelinePrewarmer::registerComputeShaderForPrewarm([] { return getDomeNightShader(true); });
+      }
+    } s_domeNightPipelinePrewarmer;
   }
 
   const TextureRef& DomeCompositor::compose(const Rc<RtxContext>& ctx, const std::vector<const DomeLight*>& layers, bool finiteAir) {
@@ -119,9 +133,7 @@ namespace dxvk {
     for (const DomeLight* layer : layers) {
       Rc<DxvkShader> shader = DomeCompositeShader::getShader();
       if (first && nightActive) {
-        shader = NightSky::isEndScene()
-          ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, DomeCompositeShader, dome_composite_end)
-          : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, DomeCompositeShader, dome_composite_night);
+        shader = getDomeNightShader(NightSky::isEndScene());
       }
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, shader);
       DomeCompositeArgs args = {};

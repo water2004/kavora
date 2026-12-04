@@ -103,6 +103,7 @@ namespace dxvk {
         RW_TEXTURE2D(FG_DEPTH_OUTPUT)
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(FgForegroundMerge);
   }
 
   Metrics Metrics::s_instance;
@@ -500,16 +501,22 @@ namespace dxvk {
 
     auto common = getCommonObjects();
     const auto isRaytracingEnabled = RtxOptions::enableRaytracing();
-    const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0;
+    const bool isCameraValid = getSceneManager().getCamera().isValid(m_device->getCurrentFrameId());
+    if (m_rayTracingSupported && isRaytracingEnabled && isCameraValid && RtxOptions::Shader::enableAsyncCompilation()) {
+      const bool debug = DebugView::debugViewIdx() != 0 ||
+        common->getResources().getRaytracingOutput().m_primaryObjectPicking.isValid();
+      const bool useRR = !common->metaNGXContext().isInitializationComplete()
+        ? RtxOptions::isRayReconstructionEnabled() : shouldUseRayReconstruction();
+      common->getRtxInitializer().prepareFrameShaders(useRR, debug);
+    }
+    const uint32_t compilingShaders = common->pipelineManager().remixShaderCompilationCount();
+    const bool asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && compilingShaders > 0;
     if (m_interopFrameState.frameId != m_device->getCurrentFrameId()) {
       m_interopFrameState = {};
       m_frameInterpolation.reset();
       m_interopFrameState.frameId = m_device->getCurrentFrameId();
     }
-    m_interopFrameState.shaderCompileCount = common->pipelineManager().remixShaderCompilationCount();
-
-    // Whether a ray-traced scene is actually being rendered this frame.
-    const bool isCameraValid = getSceneManager().getCamera().isValid(m_device->getCurrentFrameId());
+    m_interopFrameState.shaderCompileCount = compilingShaders;
     m_interopFrameState.cameraValid = isCameraValid;
 
     // Determine and set present throttle delay
@@ -681,6 +688,7 @@ namespace dxvk {
         capturer.reportPendingCaptureBlocked("no valid camera is detected");
       } else {
         capturer.reportPendingCaptureBlocked("shaders are still compiling");
+        m_resetHistory = true;
       }
 
       if (!isRaytracingEnabled || !isCameraValid) {
@@ -714,7 +722,9 @@ namespace dxvk {
     // Update stats
     updateMetrics(gpuIdleTimeMilliseconds, raytracedThisFrame);
 
-    m_resetHistory = false;
+    if (raytracedThisFrame) {
+      m_resetHistory = false;
+    }
   }
 
   void RtxContext::endFrame(std::uint64_t cachedReflexFrameId, Rc<DxvkImage> targetImage, bool callInjectRtx) {

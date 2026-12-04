@@ -28,6 +28,7 @@ import org.edtp.kavora.logic.ViewDistanceFade;
 import org.edtp.kavora.profiling.PerformanceTimer;
 import org.edtp.kavora.profiling.ProfileScope;
 import org.edtp.kavora.settings.PostProcessingSettings;
+import org.edtp.kavora.settings.KavoraSettings;
 import org.edtp.kavora.sky.SkyRenderer;
 import org.edtp.kavora.terrain.ChunkManager;
 import org.edtp.kavora.texture.AtlasAnimationForwarder;
@@ -64,6 +65,7 @@ import net.minecraft.client.renderer.state.level.PlayerRenderState;
 import org.joml.Matrix4fc;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
@@ -626,7 +628,7 @@ public class KavoraRenderer {
             offlineScreenshot = null;
         }
         if (activeOfflineScreenshot() == null) {
-            presentation.setOfflineScreenshotSamples(0);
+            setOfflineScreenshotMode(null);
         }
         presentation.beginWindowRender();
     }
@@ -636,10 +638,10 @@ public class KavoraRenderer {
                 && KavoraMod.isRtxEnabled() && isSceneReady();
     }
 
-    public void takeOfflineScreenshot(int height, int samples) {
+    public void takeOfflineScreenshot(int height, int samples, KavoraSettings quality) {
         if (!canTakeOfflineScreenshot()) return;
         var client = Minecraft.getInstance();
-        offlineScreenshot = new OfflineScreenshot(client, height, samples);
+        offlineScreenshot = new OfflineScreenshot(client, height, samples, quality);
         client.gui.setScreen(null);
     }
 
@@ -657,7 +659,9 @@ public class KavoraRenderer {
     }
 
     public void extractOfflineScreenshotProgress(GuiGraphicsExtractor graphics) {
-        if (isShowingOfflineScreenshot()) offlineScreenshot.extractProgress(graphics);
+        if (isShowingOfflineScreenshot() && !(Minecraft.getInstance().gui.screen() instanceof KavoraShaderCompilationScreen)) {
+            offlineScreenshot.extractProgress(graphics);
+        }
     }
 
     private OfflineScreenshot activeOfflineScreenshot() {
@@ -665,20 +669,25 @@ public class KavoraRenderer {
                 && KavoraMod.isRtxEnabled() ? offlineScreenshot : null;
     }
 
+    private void setOfflineScreenshotMode(OfflineScreenshot screenshot) {
+        presentation.setOfflineScreenshot(screenshot);
+        cloudRenderer.setOfflineProceduralClouds(screenshot == null ? null : screenshot.proceduralClouds());
+    }
+
     /** Replays the captured render scene without interfering with client ticks or server packets. */
     public boolean renderOfflineScreenshotFrame() {
         var screenshot = activeOfflineScreenshot();
         if (screenshot == null) {
-            presentation.setOfflineScreenshotSamples(0);
+            setOfflineScreenshotMode(null);
             return false;
         }
         if (pendingTextureReload) {
             screenshot.fail(new IllegalStateException("Render resources changed during offline screenshot"));
-            presentation.setOfflineScreenshotSamples(0);
+            setOfflineScreenshotMode(null);
             return false;
         }
         try {
-            presentation.setOfflineScreenshotSamples(screenshot.samples());
+            setOfflineScreenshotMode(screenshot);
             if (screenshot.hasSnapshot()) {
                 presentation.replayScene(screenshot.replay());
                 compositeFrameColor();

@@ -61,7 +61,7 @@ changes into Packman-managed directories.
 | `.\gradlew.bat release` | Verify release contents and collect artifacts in `dist/` |
 
 `build` produces a lightweight development mod JAR. `release` assembles the
-installable `Kavora.jar`, `Kavora-horizon.jar` and `Kavora-dlss5.jar`, the SDK JAR, three source JARs,
+installable `Kavora.jar`, `Kavora-horizon.jar`, `Kavora-dlss5.jar` and `Kavora-screenshot.jar`, the SDK JAR, matching source JARs,
 and `SHA256SUMS.txt`. Packaging verifies the native payload, provenance, resources
 and required license texts. It does not launch the game or run GPU tests.
 

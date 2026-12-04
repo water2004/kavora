@@ -1,0 +1,14 @@
+{
+  "kavora.screenshot.title": "离线截图",
+  "kavora.screenshot.resolution": "截图分辨率",
+  "kavora.screenshot.resolution.current": "当前窗口",
+  "kavora.screenshot.resolution.tip": "设置截图的像素高度，保留窗口的宽高比。",
+  "kavora.screenshot.samples": "采样帧数",
+  "kavora.screenshot.samples.tip": "累积更多光线追踪样本可减少噪点，也会增加截图耗时。",
+  "kavora.screenshot.quality": "截图画质",
+  "kavora.screenshot.quality.tip": "设置离线截图所用的画质档位及各项画质参数。",
+  "kavora.screenshot.capture": "拍摄离线截图",
+  "kavora.screenshot.capture.tip": "固定当前场景并渲染一张无界面的高质量图片，保存到游戏截图目录。",
+  "kavora.screenshot.cancel": "取消离线截图",
+  "kavora.screenshot.cancel.tip": "停止当前截图并丢弃已累积的样本。"
+}

@@ -198,9 +198,16 @@ namespace dxvk {
   }
   void DxvkPipelineManager::registerRaytracingShaders(
     const DxvkRaytracingPipelineShaders& shaders) {
-    if (m_stateCache != nullptr)
+    if (m_stateCache != nullptr) {
+      {
+        std::lock_guard<dxvk::mutex> lock(m_mutex);
+        auto pipeline = m_raytracingPipelines.find(shaders);
+        if (pipeline != m_raytracingPipelines.end() && pipeline->second.isCompiled()) {
+          return;
+        }
+      }
       m_stateCache->registerRaytracingShaders(shaders);
-    else {
+    } else {
       // WAR: when pipelines are not compiled on the compilation threadpool
       // we need to frontload the OMM pipeline compiles in-place due to driver bug.
       if (WAR4000939::shouldApply(m_device) &&

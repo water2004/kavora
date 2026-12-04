@@ -389,6 +389,9 @@ namespace dxvk {
       return false;
     }
     if (item.isRemixShader) {
+      if (m_workerCompilingRemixShaders == 0) {
+        m_workerSubmittedRemixShaders = 0;
+      }
       ++m_workerSubmittedRemixShaders;
       ++m_workerCompilingRemixShaders;
     }
@@ -1074,14 +1077,11 @@ namespace dxvk {
 
       compilePipelines(item);
 
-// NV-DXVK start
-      if (item.isRemixShader) {
-        --m_workerCompilingRemixShaders;
-      }
-// NV-DXVK end
-
       // NV-DXVK start: do not compile same shader multiple times
       { std::unique_lock<dxvk::mutex> lock(m_workerLock);
+        if (item.isRemixShader) {
+          --m_workerCompilingRemixShaders;
+        }
         assert(m_workerItemsInFlight.count(item.hash()) == 1);
         m_workerItemsInFlight.erase(item.hash());
       }

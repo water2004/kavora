@@ -16,7 +16,7 @@ import org.edtp.kavora.sdk.RemixException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Delays the requested client entry point while the shared Vulkan device precompiles its pipelines. */
+/** Shows the Vulkan pipeline compilation queue before world entry and during play. */
 public final class KavoraShaderCompilationScreen extends Screen {
     private static final Logger LOGGER = LoggerFactory.getLogger(KavoraShaderCompilationScreen.class);
     private static final int BAR_WIDTH = 220;
@@ -44,10 +44,19 @@ public final class KavoraShaderCompilationScreen extends Screen {
     }
 
     public static void beforeJoining(Minecraft client, Screen parent, Runnable join, Runnable cancel) {
+        if (!showIfCompiling(client, parent, join, cancel)) join.run();
+    }
+
+    public static void showInWorld(Minecraft client) {
+        if (client.level != null && !(client.gui.screen() instanceof KavoraShaderCompilationScreen)) {
+            showIfCompiling(client, client.gui.screen(), null, null);
+        }
+    }
+
+    private static boolean showIfCompiling(Minecraft client, Screen parent, Runnable join, Runnable cancel) {
         KavoraRenderer renderer = KavoraMod.renderer;
         if (!KavoraMod.isRtxEnabled() || renderer == null || !renderer.isInitialized()) {
-            join.run();
-            return;
+            return false;
         }
 
         RemixAPI api = renderer.getRemixApi();
@@ -55,21 +64,23 @@ public final class KavoraShaderCompilationScreen extends Screen {
         try {
             progress = api.getShaderCompilationProgress();
         } catch (RemixException failure) {
-            showFailure(client, cancel, failure);
-            return;
+            showFailure(client, cancel == null ? () -> client.gui.setScreen(parent) : cancel, failure);
+            return true;
         }
         if (progress.remaining() == 0) {
-            join.run();
-            return;
+            return false;
         }
-        LOGGER.info("Waiting for {} of {} RTX shader compilation jobs before joining", progress.remaining(), progress.total());
+        LOGGER.info("Waiting for {} of {} RTX shader compilation jobs", progress.remaining(), progress.total());
         client.gui.setScreen(new KavoraShaderCompilationScreen(parent, join, cancel, api, progress));
+        return true;
     }
 
     @Override
     protected void init() {
-        addRenderableWidget(Button.builder(CommonComponents.GUI_CANCEL, button -> onClose())
-                .bounds(width / 2 - 50, height / 2 + 27, 100, 20).build());
+        if (cancel != null) {
+            addRenderableWidget(Button.builder(CommonComponents.GUI_CANCEL, button -> onClose())
+                    .bounds(width / 2 - 50, height / 2 + 27, 100, 20).build());
+        }
     }
 
     @Override
@@ -79,13 +90,13 @@ public final class KavoraShaderCompilationScreen extends Screen {
         try {
             next = api.getShaderCompilationProgress();
         } catch (RemixException failure) {
-            showFailure(minecraft, cancel, failure);
+            showFailure(minecraft, cancel == null ? () -> minecraft.gui.setScreen(parent) : cancel, failure);
             return;
         }
         if (next.remaining() == 0) {
-            LOGGER.info("RTX shader compilation complete, continuing world entry");
+            LOGGER.info("RTX shader compilation complete");
             minecraft.gui.setScreen(parent);
-            join.run();
+            if (join != null) join.run();
         } else if (!next.equals(progress)) {
             updateProgress(next);
         }
@@ -125,7 +136,13 @@ public final class KavoraShaderCompilationScreen extends Screen {
     }
 
     @Override
+    public boolean isPauseScreen() { return false; }
+
+    @Override
+    public boolean shouldCloseOnEsc() { return cancel != null; }
+
+    @Override
     public void onClose() {
-        cancel.run();
+        if (cancel != null) cancel.run();
     }
 }

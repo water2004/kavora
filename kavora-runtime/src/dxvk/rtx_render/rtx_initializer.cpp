@@ -33,6 +33,7 @@
 #include "rtx_io.h"
 #include "dxvk_raytracing.h"
 #include "rtx_debug_view.h"
+#include "rtx_composite.h"
 #include "rtx_sparse_rendering.h"
 #include "rtx_taa.h"
 #include "rtx_nis.h"
@@ -165,20 +166,47 @@ namespace dxvk {
   }
 
   void RtxInitializer::startPrewarmShaders() {
-    // If we want to run without shader prewarming, then pipelines will be built inline with other GPU work on first use (typically means
-    // long stutters whenever a yet to be compiled pipeline comes into use).
     if (!asyncShaderPrewarming()
         // WAR: Shader prewarming caused a deadlock on AMD in the past so it is forcibly disabled, should re-evaluate this at some point.
         || m_device->properties().core.properties.vendorID == static_cast<uint32_t>(DxvkGpuVendor::Amd)) {
       return;
     }
 
-    DxvkObjects* pCommon = m_device->getCommon();
+    prepareFrameShaders(RtxOptions::isRayReconstructionEnabled(), DebugView::debugViewIdx() != 0);
+  }
 
-    // Prewarm all the shaders we'll need for RT by registering them (per-pass) with the driver
-    pCommon->metaPathtracerGbuffer().prewarmShaders(pCommon->pipelineManager());
+  void RtxInitializer::prepareFrameShaders(bool rayReconstruction, bool debug) {
+    DxvkObjects* pCommon = m_device->getCommon();
+    const FrameShaderOptions options {
+      RtxOptions::useDenoiserReferenceMode(),
+      rayReconstruction,
+      debug,
+      CompositePass::enableStochasticAlphaBlend(),
+      RtxOptions::RaytracedRenderTarget::enable() && !RtxOptions::raytracedRenderTargetTextures().empty(),
+      RtxOptions::enablePSRR() || RtxOptions::enablePSTR(),
+      RtxOptions::isShaderExecutionReorderingInPathtracerGbufferEnabled(),
+      RtxOptions::isShaderExecutionReorderingInPathtracerIntegrateIndirectEnabled(),
+      RtxOptions::Displacement::mode() != DisplacementMode::Off && RtxOptions::Displacement::enableIndirectHit(),
+      pCommon->metaNeuralRadianceCache().hasFailed(),
+      RtxOptions::getEnableOpacityMicromap(),
+      !RtxOptions::rayPortalModelTextureHashes().empty(),
+    };
+    if (m_frameShaderOptions == options) {
+      return;
+    }
+    const bool firstBatch = !m_frameShaderOptions;
+    m_frameShaderOptions = options;
+
+    const bool useNrc = !options.nrcFailed && NeuralRadianceCache::checkIsSupported(m_device);
+
+    // Queue the pipelines used by the incoming frame configuration.
+    pCommon->metaPathtracerGbuffer().prewarmShaders(pCommon->pipelineManager(), rayReconstruction, debug, useNrc);
     pCommon->metaPathtracerIntegrateDirect().prewarmShaders(pCommon->pipelineManager());
-    pCommon->metaPathtracerIntegrateIndirect().prewarmShaders(pCommon->pipelineManager());
+    pCommon->metaPathtracerIntegrateIndirect().prewarmShaders(pCommon->pipelineManager(), useNrc, options.indirectPom);
+
+    if (!firstBatch) {
+      return;
+    }
 
     pCommon->metaDebugView().prewarmShaders(pCommon->pipelineManager());
 

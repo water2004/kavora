@@ -137,6 +137,12 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(PARTICLE_SYSTEM_BINDING_VERTEX_BUFFER_OUTPUT)
         END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(ParticleSystemSpawn);
+    PREWARM_SHADER_PIPELINE(ParticleSystemSpawnArea);
+    PREWARM_SHADER_PIPELINE(ParticleSpawnAreas);
+    PREWARM_SHADER_PIPELINE(ParticleSpawnAreasFinish);
+    PREWARM_SHADER_PIPELINE(ParticleSystemEvolve);
+    PREWARM_SHADER_PIPELINE(ParticleSystemGenerateGeometry);
   }
 
 

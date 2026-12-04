@@ -82,9 +82,6 @@ public final class KavoraSodiumConfig implements ConfigEntryPoint {
                         && KavoraVideoSettings.frameGenerationCapabilities().supported, ConfigState.UPDATE_ON_REBUILD));
         mod.addPage(builder.createOptionPage().setName(text("title")).addOptionGroup(rendering));
 
-        mod.addPage(builder.createOptionPage().setName(ScreenshotSettings.text("title"))
-                .addOptionGroup(ScreenshotSettings.options(builder)));
-
         var display = builder.createOptionGroup();
         display.addOption(builder.createEnumOption(id("display.hdr"), KavoraDisplaySettings.Mode.class)
                 .setName(displayText("hdr")).setTooltip(displayText("hdr.tip"))

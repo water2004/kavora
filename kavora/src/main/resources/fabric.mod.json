@@ -4,7 +4,8 @@
     "provides": [
         "kavora-far-terrain-v1",
         "kavora-quad-mesh-v1",
-        "kavora-dlss5-install-v1"
+        "kavora-dlss5-install-v1",
+        "kavora-offline-screenshot-v1"
     ],
     "version": "${version}",
     "name": "Kavora",

@@ -233,10 +233,9 @@ namespace dxvk {
     : CommonDeviceObject(device) {
   }
 
-  void DxvkPathtracerIntegrateIndirect::prewarmShaders(DxvkPipelineManager& pipelineManager) const {
+  void DxvkPathtracerIntegrateIndirect::prewarmShaders(DxvkPipelineManager& pipelineManager, bool useNrc, bool mayUsePom) const {
     ScopedCpuProfileZoneN("Indirect Integrate Shader Prewarming");
 
-    const bool isNrcSupported = NeuralRadianceCache::checkIsSupported(device());
     const bool isOpacityMicromapSupported = OpacityMicromapManager::checkIsOpacityMicromapSupported(*m_device);
     const bool isShaderExecutionReorderingSupported = 
       RtxContext::checkIsShaderExecutionReorderingSupported(*m_device) &&
@@ -249,7 +248,7 @@ namespace dxvk {
     IntegrateNEEShader::getShader();
 
     if (RtxOptions::Shader::prewarmAllVariants()) {
-      for (int32_t nrcEnabled = isNrcSupported ? 1 : 0; nrcEnabled >= 0; nrcEnabled--) {
+      for (int32_t nrcEnabled = useNrc ? 1 : 0; nrcEnabled >= 0; nrcEnabled--) {
         for (int32_t includesPortals = portalsEnabled; includesPortals >= 0; includesPortals--) {
           for (int32_t serEnabled = isShaderExecutionReorderingSupported; serEnabled >= 0; serEnabled--) {
             for (int32_t ommEnabled = isOpacityMicromapSupported; ommEnabled >= 0; ommEnabled--) {
@@ -268,11 +267,11 @@ namespace dxvk {
 
       for (int32_t includesPortals = portalsEnabled; includesPortals >= 0; includesPortals--) {
         // POM can turn off when no visible material has a height texture.
-        for (int32_t pomEnabled = 1; pomEnabled >= 0; pomEnabled--) {
-          if (isNrcSupported) {
+        for (int32_t pomEnabled = mayUsePom; pomEnabled >= 0; pomEnabled--) {
+          if (useNrc) {
             pipelineManager.registerRaytracingShaders(getPipelineShaders(serEnabled, ommEnabled, includesPortals, pomEnabled, true));
           }
-          if (prewarmReference) {
+          if (prewarmReference || !useNrc) {
             pipelineManager.registerRaytracingShaders(getPipelineShaders(serEnabled, ommEnabled, includesPortals, pomEnabled, false));
           }
         }

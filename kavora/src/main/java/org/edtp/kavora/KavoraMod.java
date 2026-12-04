@@ -601,6 +601,7 @@ public class KavoraMod implements ClientModInitializer {
             remixFrameReadyToSubmit = renderer != null && renderer.isInitialized();
         });
 
+        ClientTickEvents.END_CLIENT_TICK.register(KavoraShaderCompilationScreen::showInWorld);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             try (ProfileScope tickScope = ProfileScope.begin("ClientTick.END.benchmark")) {
                 if (renderer != null) {

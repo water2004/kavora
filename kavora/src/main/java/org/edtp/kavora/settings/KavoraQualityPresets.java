@@ -25,6 +25,29 @@ public final class KavoraQualityPresets {
 
     public static boolean owns(String id) { return values(QualityPreset.ULTRA).containsKey(id); }
 
+    /** The same editable settings as gameplay's quality presets, with isolated values. */
+    public static KavoraSettings createOfflineProfile(KavoraSettings gameplay) {
+        var options = new java.util.ArrayList<KavoraSetting<?>>();
+        for (var setting : gameplay.all()) {
+            if (owns(setting.id())) options.add(setting.detachedDefault());
+        }
+        return new KavoraSettings(options);
+    }
+
+    public static String offlineNativeOptions(KavoraSettings profile) {
+        var result = new StringBuilder();
+        for (var control : KavoraEffectOptions.CONTROLS) {
+            if (!owns(control.id())) continue;
+            var setting = profile.byId(control.id());
+            if (setting == null) continue;
+            var value = setting.get();
+            result.append(control.key()).append(" = ")
+                    .append(control.kind() == KavoraSetting.Kind.FLOAT ? ((Number) value).floatValue() : value)
+                    .append('\n');
+        }
+        return result.toString();
+    }
+
     static KavoraQualitySelection selection(KavoraSettings settings, QualityPreset base,
                                             Function<KavoraSetting<?>, Object> currentValue) {
         for (var entry : values(base).entrySet()) {

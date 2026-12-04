@@ -22,6 +22,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -334,6 +335,7 @@ namespace dxvk {
     static Config getOptionLayerConfig(const std::string& configPath);
     // Reports missing or unreadable files separately from successfully parsed empty files.
     static bool getOptionLayerConfig(const std::string& configPath, Config& config);
+    static Config parseOptionText(std::string_view text);
     // NV-DXVK end
 
     /**

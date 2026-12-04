@@ -55,10 +55,10 @@ public final class KavoraFramePresentation implements AutoCloseable {
         submitted = true;
     }
 
-    public void setOfflineScreenshotSamples(int samples) {
-        if (takingOfflineScreenshot == (samples > 0)) return;
-        api.setConfigVariable("rtx.accumulation.offlineScreenshotSamples", Integer.toString(samples));
-        takingOfflineScreenshot = samples > 0;
+    public void setOfflineScreenshot(OfflineScreenshot screenshot) {
+        if (takingOfflineScreenshot == (screenshot != null)) return;
+        api.setConfigVariable("rtx.accumulation.offlineScreenshot", screenshot == null ? "0" : screenshot.nativeSettings());
+        takingOfflineScreenshot = screenshot != null;
     }
 
     public void replayScene(SubmitInfo submit) {

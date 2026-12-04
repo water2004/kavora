@@ -493,14 +493,24 @@ namespace dxvk {
     m_parent->m_rtx.EndFrame(targetImage);
 
     // NV-DXVK start: Keep the floating-point result through the shared-device handoff.
-    m_parent->EmitCs([this, &targetImage, &swapImageView](DxvkContext* ctx) {
+    bool keepScene = false;
+    m_parent->EmitCs([this, &targetImage, &swapImageView, &keepScene](DxvkContext* ctx) {
       const auto state = static_cast<RtxContext*>(ctx)->getInteropFrameState();
       m_interopFrameId = state.frameId;
       m_interopFrameFlags = (state.raytraced ? 1u : 0u) | (state.cameraValid ? 2u : 0u)
         | (state.shaderCompileCount ? 4u : 0u);
       m_interopShaderCompileCount = state.shaderCompileCount;
-      if (!state.raytraced) {
-        m_clientDisplayFrame.flags &= ~uint32_t(DxvkDisplayFrameFlag::HdrScene);
+      if (state.raytraced) {
+        m_lastInteropSceneDisplay = m_clientDisplayFrame;
+      } else {
+        keepScene = m_interopSharedDevice && state.cameraValid && state.shaderCompileCount &&
+          m_lastInteropSceneDisplay.has_value() && m_interopColor.ptr();
+        if (keepScene) {
+          m_clientDisplayFrame = *m_lastInteropSceneDisplay;
+        } else {
+          m_lastInteropSceneDisplay.reset();
+          m_clientDisplayFrame.flags &= ~uint32_t(DxvkDisplayFrameFlag::HdrScene);
+        }
         ctx->getCommonObjects()->displayOutput().setRenderFrame(m_clientDisplayFrame);
       }
       m_clientFrameInterpolation.reset();
@@ -554,9 +564,11 @@ namespace dxvk {
     // NV-DXVK start: Export color and projected depth after UI rendering, before signaling completion.
     if (m_interopEnabled) {
       const auto depth = m_context->getCommonObjects()->getResources().getRaytracingOutput().m_primaryDepth.image;
-      prepareInteropImages(targetImage, depth);
-      if (targetImage != m_interopColor) {
-        RtxContext::blitImageHelper(m_context.ptr(), targetImage, m_interopColor, VK_FILTER_NEAREST);
+      if (!keepScene) {
+        prepareInteropImages(targetImage, depth);
+        if (targetImage != m_interopColor) {
+          RtxContext::blitImageHelper(m_context.ptr(), targetImage, m_interopColor, VK_FILTER_NEAREST);
+        }
       }
       VkClearColorValue transparent {};
       m_context->clearColorImage(m_interopUi, transparent, m_interopUi->getAvailableSubresources());
@@ -572,7 +584,7 @@ namespace dxvk {
       m_context->changeImageLayout(m_interopColor, VK_IMAGE_LAYOUT_GENERAL);
       if (!m_interopSharedDevice) m_context->transferImageExternal(m_interopColor, true);
       if (m_interopDepth.ptr()) {
-        if (depth != m_interopDepth) {
+        if (!keepScene && depth != m_interopDepth) {
           RtxContext::blitImageHelper(m_context.ptr(), depth, m_interopDepth, VK_FILTER_NEAREST);
         }
         m_context->changeImageLayout(m_interopDepth, VK_IMAGE_LAYOUT_GENERAL);

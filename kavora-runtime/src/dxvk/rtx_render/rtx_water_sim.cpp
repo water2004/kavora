@@ -27,6 +27,7 @@ namespace dxvk {
         STRUCTURED_BUFFER(WATER_SIM_BINDING_IMPULSES)
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(WaterSimShader);
 
     class WaterWindRows : public ManagedShader {
       SHADER_SOURCE(WaterWindRows, VK_SHADER_STAGE_COMPUTE_BIT, water_wind_rows)
@@ -36,6 +37,7 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(WATER_DETAIL_BINDING_OUTPUT)
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(WaterWindRows);
 
     class WaterWindColumns : public ManagedShader {
       SHADER_SOURCE(WaterWindColumns, VK_SHADER_STAGE_COMPUTE_BIT, water_wind_columns)
@@ -44,6 +46,7 @@ namespace dxvk {
         { WATER_DETAIL_BINDING_OUTPUT, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_IMAGE_VIEW_TYPE_2D_ARRAY, VK_ACCESS_SHADER_WRITE_BIT },
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(WaterWindColumns);
 
     class WaterDropletRings : public ManagedShader {
       SHADER_SOURCE(WaterDropletRings, VK_SHADER_STAGE_COMPUTE_BIT, water_droplet_rings)
@@ -52,6 +55,7 @@ namespace dxvk {
         RW_TEXTURE2D(WATER_DETAIL_BINDING_OUTPUT)
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(WaterDropletRings);
 
     class WaterImpactEffects : public ManagedShader {
       SHADER_SOURCE(WaterImpactEffects, VK_SHADER_STAGE_COMPUTE_BIT, water_impact_effects)
@@ -62,6 +66,7 @@ namespace dxvk {
         STRUCTURED_BUFFER(WATER_SIM_BINDING_IMPULSES)
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(WaterImpactEffects);
 
     constexpr float kCellSize = 0.5f;
     constexpr float kTimeStep = 1.0f / 60.0f;

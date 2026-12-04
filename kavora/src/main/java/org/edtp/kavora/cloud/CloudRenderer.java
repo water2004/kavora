@@ -68,6 +68,7 @@ public final class CloudRenderer {
     private RuntimeException vanillaFailure;
     private long vanillaGenerationEpoch;
     private boolean proceduralClouds;
+    private Boolean offlineProceduralClouds;
     private float vanillaEdgeSmoothness = DEFAULT_VANILLA_EDGE_SMOOTHNESS;
     private float cloudSize = DEFAULT_CLOUD_SIZE;
     private float cloudsHeight = DEFAULT_CLOUDS_HEIGHT;
@@ -91,7 +92,7 @@ public final class CloudRenderer {
     }
 
     public boolean hasVolumetricClouds(EnvironmentSnapshot environment, CloudStatus cloudStatus) {
-        return proceduralClouds && areCloudsVisible(environment, cloudStatus);
+        return useProceduralClouds() && areCloudsVisible(environment, cloudStatus);
     }
 
     private static boolean areCloudsVisible(EnvironmentSnapshot environment, CloudStatus cloudStatus) {
@@ -108,7 +109,7 @@ public final class CloudRenderer {
         double frameGameTime = clock.animationGameTime(environment.gameTime);
         float cloudHeight = environment.cloudHeight;
         boolean visible = areCloudsVisible(environment, cloudStatus);
-        if (proceduralClouds && visible) {
+        if (useProceduralClouds() && visible) {
             volumetricState.update(frameGameTime / 20.0, cloudHeight + cloudsHeight, environment.rain);
             return;
         }
@@ -423,8 +424,18 @@ public final class CloudRenderer {
 
     public boolean isProceduralClouds() { return proceduralClouds; }
 
+    private boolean useProceduralClouds() {
+        return offlineProceduralClouds == null ? proceduralClouds : offlineProceduralClouds;
+    }
+
+    public void setOfflineProceduralClouds(Boolean mode) {
+        boolean previous = useProceduralClouds();
+        offlineProceduralClouds = mode;
+        if (previous != useProceduralClouds()) releaseResources();
+    }
+
     public boolean shouldSuppressVanillaClouds() {
-        return proceduralClouds || vanillaFailure == null;
+        return useProceduralClouds() || vanillaFailure == null;
     }
 
     long vanillaGenerationEpoch() { return vanillaGenerationEpoch; }
@@ -433,8 +444,9 @@ public final class CloudRenderer {
         if (proceduralClouds == enabled) {
             return;
         }
+        boolean previous = useProceduralClouds();
         proceduralClouds = enabled;
-        releaseResources();
+        if (previous != useProceduralClouds()) releaseResources();
     }
 
     public float getVanillaEdgeSmoothness() {

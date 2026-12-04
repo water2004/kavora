@@ -43,6 +43,7 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_SURFACE_BUFFER)
       END_PARAMETER()
     };
+    PREWARM_SHADER_PIPELINE(PointInstancerCullingShader);
   }
 
   RtxPointInstancerSystem::RtxPointInstancerSystem(DxvkDevice* device)

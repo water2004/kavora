@@ -41,18 +41,29 @@ public final class KavoraSettingsScreen extends Screen {
     private int left, right, top, bottom, columns, scrollRow, visibleRows;
     private boolean preview;
     private boolean scrolling;
+    private final boolean livePreview;
 
     public KavoraSettingsScreen(Screen parent, KavoraSettings settings, Runnable saveSettings) {
-        this(parent, settings, saveSettings, null, Component.translatable("kavora.settings.title"));
+        this(parent, settings, saveSettings, null, Component.translatable("kavora.settings.title"), true);
+    }
+
+    public KavoraSettingsScreen(Screen parent, KavoraSettings settings, Runnable saveSettings, Component title) {
+        this(parent, settings, saveSettings, null, title, false);
     }
 
     KavoraSettingsScreen(Screen parent, KavoraSettings settings, Runnable saveSettings, SettingGroup initialGroup,
                          Component title) {
+        this(parent, settings, saveSettings, initialGroup, title, true);
+    }
+
+    private KavoraSettingsScreen(Screen parent, KavoraSettings settings, Runnable saveSettings, SettingGroup initialGroup,
+                                  Component title, boolean livePreview) {
         super(title);
         this.parent = parent;
         this.settings = settings;
         this.session = new KavoraSettingsSession(settings);
         this.saveSettings = saveSettings;
+        this.livePreview = livePreview;
         this.page = new Page(initialGroup == null ? null : initialGroup.category(), initialGroup);
     }
 
@@ -67,7 +78,7 @@ public final class KavoraSettingsScreen extends Screen {
         visibleRows = Math.max(1, (bottom - top) / ROW_HEIGHT);
         content.clear();
         qualityButton = null;
-        if (minecraft.level != null) {
+        if (livePreview && minecraft.level != null) {
             var view = addRenderableWidget(new ShaderMenuButton(right - 62, 8, 62,
                     Component.translatable(preview ? "kavora.settings.show" : "kavora.settings.preview"), false, () -> {
                         preview = !preview;

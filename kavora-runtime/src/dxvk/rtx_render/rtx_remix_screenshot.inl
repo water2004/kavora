@@ -15,15 +15,14 @@ void submitExternalCamera(dxvk::DxvkContext* ctx, const convert::ExternalCameraI
 // assets alive while replaying. Retained geometry already has replay templates.
 class OfflineScreenshot {
 public:
-  static constexpr std::string_view samplesKey = "rtx.accumulation.offlineScreenshotSamples";
+  static constexpr std::string_view settingsKey = "rtx.accumulation.offlineScreenshot";
   static constexpr std::string_view progressKey = "rtx.accumulation.offlineScreenshotProgress";
   static constexpr uint32_t maxSamples = 512;
 
-  remixapi_ErrorCode start(dxvk::DxvkContext* ctx, uint32_t samples) {
+  remixapi_ErrorCode start(dxvk::DxvkContext* ctx, uint32_t samples, dxvk::Config config) {
     if (m_options)
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
 
-    dxvk::Config config;
     config.setOption("rtx.useDenoiserReferenceMode", true);
     config.setOption("rtx.upscalerType", int(dxvk::UpscalerType::None));
     config.setOption("rtx.accumulation.numberOfFramesToAccumulate", samples);
@@ -74,6 +73,8 @@ public:
       return;
     if (!m_sceneRecorded) {
       m_sceneRecorded = true;
+      // Scene capture publishes derived weather and cloud settings before the first sample.
+      dxvk::RtxOptionManager::applyPendingValues(ctx->getDevice().ptr(), false);
       return;
     }
     for (const auto& camera : m_cameras)

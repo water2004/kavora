@@ -13,6 +13,8 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
 import org.edtp.kavora.sdk.RemixAPI;
 import org.edtp.kavora.sdk.SubmitInfo;
+import org.edtp.kavora.settings.KavoraQualityPresets;
+import org.edtp.kavora.settings.KavoraSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -26,15 +28,19 @@ public final class OfflineScreenshot {
     private final Minecraft client;
     private final ClientLevel level;
     private final int samples;
+    private final String nativeSettings;
+    private final boolean proceduralClouds;
     private final SubmitInfo replay = new SubmitInfo();
     private boolean snapshotSubmitted;
     private Phase phase = Phase.QUEUED;
     private int completed;
 
-    public OfflineScreenshot(Minecraft client, int targetHeight, int samples) {
+    public OfflineScreenshot(Minecraft client, int targetHeight, int samples, KavoraSettings quality) {
         this.client = client;
         this.level = client.level;
         this.samples = samples;
+        this.nativeSettings = samples + "\n" + KavoraQualityPresets.offlineNativeOptions(quality);
+        this.proceduralClouds = (Boolean) quality.byId("clouds.procedural").get();
         var color = client.gameRenderer.mainRenderTarget().getColorTexture();
         replay.sceneHeight = targetHeight == 0 ? color.getHeight(0) : targetHeight;
         replay.sceneWidth = Math.max(1, (int) Math.round((double) color.getWidth(0) * replay.sceneHeight / color.getHeight(0)));
@@ -44,7 +50,8 @@ public final class OfflineScreenshot {
     public boolean isRendering() { return phase == Phase.RENDERING; }
     public boolean isFinished() { return phase == Phase.FINISHED; }
     public boolean canCancel() { return phase == Phase.QUEUED || phase == Phase.RENDERING; }
-    public int samples() { return samples; }
+    public String nativeSettings() { return nativeSettings; }
+    public boolean proceduralClouds() { return proceduralClouds; }
     public boolean hasSnapshot() { return snapshotSubmitted; }
     public SubmitInfo replay() { return replay; }
 

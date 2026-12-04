@@ -78,6 +78,7 @@ namespace dxvk {
     class SRGBDitherInversionShader : public SRGBDitherBindings {
       SHADER_SOURCE(SRGBDitherInversionShader, VK_SHADER_STAGE_COMPUTE_BIT, srgb_dither_inversion)
     };
+    PREWARM_SHADER_PIPELINE(SRGBDitherInversionShader);
   }
 
   DxvkSRGBDither::DxvkSRGBDither(DxvkDevice* device)

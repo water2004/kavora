@@ -31,8 +31,7 @@ public final class KavoraVideoSettings {
     private static final String ENABLED = "enabled";
     private static final List<String> SAVED_KEYS = Stream.concat(
             Stream.of(UPSCALER, DLSS, RECONSTRUCTION, FRAME_GENERATION, ENABLED, KavoraNeuralRenderingSettings.ENABLED,
-                    KavoraDisplaySettings.MODE, KavoraDisplaySettings.PAPER_WHITE, KavoraDisplaySettings.PEAK,
-                    ScreenshotSettings.RESOLUTION, ScreenshotSettings.SAMPLES),
+                    KavoraDisplaySettings.MODE, KavoraDisplaySettings.PAPER_WHITE, KavoraDisplaySettings.PEAK),
             KavoraNeuralRenderingSettings.ADVANCED.stream().map(KavoraNeuralRenderingSettings.Control::key)).toList();
     private static final Logger LOGGER = LoggerFactory.getLogger(KavoraVideoSettings.class);
     private static final Map<String, String> saved = new LinkedHashMap<>();
@@ -86,8 +85,6 @@ public final class KavoraVideoSettings {
                 case UPSCALER -> value.equals("0") || value.equals("1");
                 case DLSS -> Integer.parseInt(value) >= 0 && Integer.parseInt(value) <= 5;
                 case FRAME_GENERATION -> Integer.parseInt(value) >= 1 && Integer.parseInt(value) <= 7;
-                case ScreenshotSettings.RESOLUTION -> ScreenshotSettings.validResolution(Integer.parseInt(value));
-                case ScreenshotSettings.SAMPLES -> ScreenshotSettings.validSamples(Integer.parseInt(value));
                 case RECONSTRUCTION, ENABLED, KavoraNeuralRenderingSettings.ENABLED ->
                         value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false");
                 default -> KavoraDisplaySettings.valid(key, value) || KavoraNeuralRenderingSettings.ADVANCED.stream()
@@ -117,11 +114,6 @@ public final class KavoraVideoSettings {
         } catch (RuntimeException e) {
             return fallback;
         }
-    }
-
-    static int savedInt(String key, int fallback) {
-        String value = saved.get(key);
-        return value == null ? fallback : Integer.parseInt(value);
     }
 
     static boolean readBoolean(String key, boolean fallback) {

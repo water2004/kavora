@@ -104,6 +104,7 @@ namespace dxvk {
      * \returns Pipeline handle
      */
     VkPipeline getPipelineHandle();
+    bool isCompiled() const { return m_isCompiled.load(); }
 
     /**
      * \brief Compiles a pipeline

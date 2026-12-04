@@ -96,6 +96,8 @@ namespace dxvk {
       END_PARAMETER()
     };
 
+    PREWARM_SHADER_PIPELINE(GenerateCloudNeuralLightShader);
+
     class GenerateCloudAmbientShader : public ManagedShader {
       SHADER_SOURCE(GenerateCloudAmbientShader, VK_SHADER_STAGE_COMPUTE_BIT, generate_cloud_ambient)
       BINDLESS_ENABLED()

@@ -41,7 +41,7 @@ namespace dxvk {
     explicit DxvkPathtracerGbuffer(DxvkDevice* device);
     ~DxvkPathtracerGbuffer() = default;
 
-    void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
+    void prewarmShaders(DxvkPipelineManager& pipelineManager, bool rayReconstruction, bool debug, bool useNrc) const;
     void dispatchPrimaryTraversal(class RtxContext* ctx, const VkExtent3D& rayDims, const VolumeArgs& volume);
     void logPsrDispatchWidths(RtxContext* ctx, VkExtent3D extent, const RaytraceArgs& args) const;
     // Primary intersections are available until the G-buffer runs.

@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 #pragma once
+#include <optional>
 #include "../../util/rc/util_rc_ptr.h"
 #include "rtx_option.h"
 #include "rtx_common_object.h"
@@ -37,27 +38,42 @@ namespace dxvk {
     void release();
 
     void waitForShaderPrewarm();
+    void prepareFrameShaders(bool rayReconstruction, bool debug);
 
     bool getWarmupComplete() const {
       return m_warmupComplete;
     }
 
   private:
+    struct FrameShaderOptions {
+      bool reference;
+      bool rayReconstruction;
+      bool debug;
+      bool stochasticAlpha;
+      bool renderTarget;
+      bool psr;
+      bool gbufferSer;
+      bool indirectSer;
+      bool indirectPom;
+      bool nrcFailed;
+      bool opacityMicromap;
+      bool portals;
+
+      bool operator==(const FrameShaderOptions&) const = default;
+    };
+
     bool m_warmupComplete = false;
     bool m_assetsLoaded = false;
 
     void loadAssets();
     void startPrewarmShaders();
+    std::optional<FrameShaderOptions> m_frameShaderOptions;
 
     dxvk::thread m_asyncAssetLoadThread;
 
     RTX_OPTION_ENV("rtx.initializer", bool, asyncShaderPrewarming, true, "RTX_ASYNC_SHADER_PREWARMING",
-                   "When set to true, shader prewarming will be enabled, allowing for Remix to start compiling shaders before their first use.\n"
-                   "Typically shaders will only begin compilation on their first use, but this is generally undesirable from a user experience perspective as this often causes stalls or wait times while using the application until all shaders have been used at least once.\n"
-                   "By prewarming permutations of potentially required shaders in advance this can be avoided by ensuring all required shaders are compiled before they are used.\n"
-                   "Additionally, this prewarming work can often be overlapped with an application's existing startup sequence (e.g. the initial loading screen of a game), allowing Remix's shaders to be ready before they are actually used and avoiding any stalls or wait times.\n"
-                   "As such this should generally be set to true and is often used in conjunction with rtx.initializer.asyncShaderFinalizing to avoid Remix blocking on initialization for the prewarming to complete, and rtx.shader.enableAsyncCompilation to avoid shaders from blocking if the application starts using Remix shaders before prewarming is complete.\n"
-                   "Since prewarming uses shader permutation however a greater amount of shaders will need to be compiled when this option is enabled compared to the minimal required set (mainly to accomodate various runtime situations and user-facing options that may be altered). Setting this option to false may be useful in specific cases where minimizing this compilation cost is important over user experience (e.g. for automated testing).");
+                   "Queue the initial ray tracing pipelines during device initialization. With asynchronous shader compilation, missing frame variants are also prepared when the frame configuration changes.\n"
+                   "Disabling startup prewarming defers the initial queue until the first ray-traced frame when asynchronous shader compilation is enabled.");
     RTX_OPTION("rtx.initializer", bool, asyncShaderFinalizing, true,
                "When set to true, shader prewarming will be finalized asynchronously rather than Remix's initializer blocking synchronously until it is finished.\n"
                "Do note that this only controls if Remix waits for prewarming to finish or not on startup, if shaders are not finished prewarming by the time they are first used by Remix (e.g. once ray tracing starts) they will still block synchronously until finished even with this option set. See rtx.shader.enableAsyncCompilation for true async shader compilation.\n"

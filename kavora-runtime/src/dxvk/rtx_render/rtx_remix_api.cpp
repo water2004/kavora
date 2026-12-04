@@ -1705,17 +1705,20 @@ namespace {
   }
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* key, const char* value) {
-    if (key && key == OfflineScreenshot::samplesKey) {
+    if (key && key == OfflineScreenshot::settingsKey) {
       if (!value)
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       const std::string_view input(value);
+      const auto settingsStart = input.find('\n');
+      const auto sampleCount = input.substr(0, settingsStart);
       uint32_t samples;
-      const auto [end, error] = std::from_chars(input.data(), input.data() + input.size(), samples);
-      if (error != std::errc{} || end != input.data() + input.size() || samples > OfflineScreenshot::maxSamples)
+      const auto [end, error] = std::from_chars(sampleCount.data(), sampleCount.data() + sampleCount.size(), samples);
+      if (error != std::errc{} || end != sampleCount.data() + sampleCount.size() || samples > OfflineScreenshot::maxSamples)
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-      return runConfigLayerTask([samples](dxvk::DxvkContext* ctx) {
+      auto config = settingsStart == std::string_view::npos ? dxvk::Config {} : dxvk::Config::parseOptionText(input.substr(settingsStart + 1));
+      return runConfigLayerTask([samples, config = std::move(config)](dxvk::DxvkContext* ctx) mutable {
         if (samples)
-          return s_offlineScreenshot.start(ctx, samples);
+          return s_offlineScreenshot.start(ctx, samples, std::move(config));
         s_offlineScreenshot.stop(ctx);
         return REMIXAPI_ERROR_CODE_SUCCESS;
       });

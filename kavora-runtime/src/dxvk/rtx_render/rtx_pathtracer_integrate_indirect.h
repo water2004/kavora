@@ -97,7 +97,7 @@ namespace dxvk {
     explicit DxvkPathtracerIntegrateIndirect(DxvkDevice* device);
     ~DxvkPathtracerIntegrateIndirect() = default;
 
-    void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
+    void prewarmShaders(DxvkPipelineManager& pipelineManager, bool useNrc, bool mayUsePom) const;
 
     void dispatch(class RtxContext* ctx, IndirectIntegrationResources resources);
 

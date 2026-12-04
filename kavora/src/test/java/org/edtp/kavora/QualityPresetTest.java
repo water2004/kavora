@@ -5,12 +5,16 @@
 package org.edtp.kavora;
 
 import org.edtp.kavora.settings.KavoraQualityPresets;
+import org.edtp.kavora.settings.KavoraSetting;
+import org.edtp.kavora.settings.KavoraSettings;
+import org.edtp.kavora.settings.SettingGroup;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -94,5 +98,18 @@ class QualityPresetTest {
                 assertEquals(ultraValue, KavoraQualityPresets.values(preset).get(id), preset.id() + ": " + id);
             }
         }
+    }
+
+    @Test
+    void offlineQualityUsesTheSameBudgetsWithoutChangingGameplay() {
+        var gameplayBounces = new AtomicInteger(1);
+        var bounces = KavoraSetting.ofInt("lighting.bounces", SettingGroup.PATH_TRACING, "bounces", "bounces.tip",
+                0, 15, 2, gameplayBounces::get, gameplayBounces::set);
+        var gameplay = new KavoraSettings(List.of(bounces));
+        var screenshot = KavoraQualityPresets.createOfflineProfile(gameplay);
+
+        assertEquals(2, screenshot.byId(bounces.id()).get());
+        assertEquals(1, bounces.get());
+        assertEquals("rtx.pathMaxBounces = 2\n", KavoraQualityPresets.offlineNativeOptions(screenshot));
     }
 }

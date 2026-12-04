@@ -138,4 +138,14 @@ public final class KavoraSetting<T> {
     public boolean inRange(double numeric) {
         return numeric >= min && numeric <= max;
     }
+
+    /** Reuses the setting's metadata with independent storage and no live renderer binding. */
+    KavoraSetting<T> detachedDefault() {
+        var value = new java.util.concurrent.atomic.AtomicReference<>(defaultValue);
+        var copy = new KavoraSetting<>(id, group, labelKey, tooltipKey, kind, min, max, defaultValue,
+                value::get, value::set);
+        copy.step = step;
+        copy.choices = choices;
+        return copy;
+    }
 }

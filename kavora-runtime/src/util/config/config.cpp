@@ -1022,6 +1022,20 @@ namespace dxvk {
     }
   }
 
+  static Config readOptionText(std::istream& stream) {
+    Config config;
+    ConfigContext ctx { true };
+    std::string line;
+    while (std::getline(stream, line))
+      parseUserConfigLine(config, ctx, line);
+    return config;
+  }
+
+  Config Config::parseOptionText(std::string_view text) {
+    std::istringstream stream { std::string(text) };
+    return readOptionText(stream);
+  }
+
   // NV-DXVK start: Configuration parsing logic moved out for sharing between multiple configuration loading functions
   static Config parseConfigFile(std::string filePath, bool* loaded = nullptr) {
     Config config;
@@ -1041,15 +1055,7 @@ namespace dxvk {
     // help when debugging configuration issues
     Logger::info(str::format("Found config file: ", filePath));
 
-    // Initialize parser context
-    ConfigContext ctx;
-    ctx.active = true;
-
-    // Parse the file line by line
-    std::string line;
-
-    while (std::getline(stream, line))
-      parseUserConfigLine(config, ctx, line);
+    config = readOptionText(stream);
 
     if (loaded) {
       *loaded = !stream.bad();
