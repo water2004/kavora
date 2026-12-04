@@ -115,8 +115,7 @@ public class SkyRenderer {
     private final LightInfoAtmosphereEXT atmosphereInfo = new LightInfoAtmosphereEXT();
     private final LightInfoDomeEXT skyDomeInfo = new LightInfoDomeEXT();
     private final LightInfo skyLightInfo = new LightInfo();
-    private boolean hasAtmosphericTransport;
-    private boolean atmosphereInfoChanged;
+    private boolean skyDomeChanged;
     private KavoraTexture overcastTexture;
     private KavoraLight overcastDomeLightAsset;
     private KavoraLight skyAmbientRectLight;
@@ -133,7 +132,6 @@ public class SkyRenderer {
     private final float[] overcastIrradianceOverPi = new float[3];
     private final float[] lastWeatherRadiance = new float[3];
     private float lastSkyDomeMultiplier = Float.NaN;
-    private OvercastIllumination lastAirWeather = OvercastIllumination.CLEAR;
 
     private static boolean enabled = true;
     private static boolean skyAmbientRectEnabled = DEFAULT_SKY_AMBIENT_RECT_ENABLED;
@@ -145,6 +143,7 @@ public class SkyRenderer {
         this.lights = lights;
         nightSky = new NightSkyState(api::setConfigVariable);
         atmosphericGenerator = new AtmosphericSkyGenerator();
+        AtmosphericSkyGenerator.describeAtmosphereModel(atmosphereInfo);
         skyDomeInfo.transform[6] = 1.0f / AtmosphericSkyGenerator.VERTICAL_SCALE;
         skyLightInfo.domeExt = skyDomeInfo;
         atmosphericTexturePatch.width = SKY_W;
@@ -258,7 +257,7 @@ public class SkyRenderer {
             fillFixedDome(pixels, radiance);
             skyTextureAsset = createSkyTexture(pixels);
         }
-        publishSkyDome(api, false, OvercastIllumination.CLEAR);
+        publishSkyDome(api, null);
     }
 
     /**
@@ -293,28 +292,26 @@ public class SkyRenderer {
             RemixAPI api,
             LightManager.SkyLightState lightState, float observerHeight, float seaLevelMeters) {
         regenerateSkyTexture(api, lightState, observerHeight, seaLevelMeters);
-        publishSkyDome(api, true, lightState.weather());
-    }
-
-    /**
-     * Publishes the live sky texture with its matching optical state and multiplier.
-     * Does nothing until the texture exists.
-     */
-    private void publishSkyDome(RemixAPI api, boolean finiteAtmosphere, OvercastIllumination weather) {
-        if (skyTextureAsset == null || !skyTextureAsset.isAlive()) {
+        if (!hasAtmosphericTextures()) {
             return;
         }
+        publishAtmosphereModel();
+        skyDomeChanged |= AtmosphericSkyGenerator.updateAtmosphereLighting(
+                atmosphereInfo, lightState, mieScatteringAnisotropy, seaLevelMeters);
+        publishSkyDome(api, atmosphereInfo);
+    }
+
+    /** Publishes the dome's textures and, for an atmospheric sky, its current finite-ray lighting. */
+    private void publishSkyDome(RemixAPI api, LightInfoAtmosphereEXT desiredAtmosphere) {
         boolean domeAlive = skyDomeLightAsset != null && skyDomeLightAsset.isAlive();
-        LightInfoAtmosphereEXT desiredAtmosphere = finiteAtmosphere && hasAtmosphericTransport ? atmosphereInfo : null;
-        boolean airChanged = desiredAtmosphere != null
-                && (atmosphereInfoChanged || lastAirWeather.sunBeam() != weather.sunBeam()
-                || lastAirWeather.moonBeam() != weather.moonBeam());
-        if (airChanged) atmosphericGenerator.describeAtmosphere(desiredAtmosphere, weather);
-        if (!domeAlive || skyLightInfo.atmosphereExt != desiredAtmosphere
-                || airChanged
-                || Float.compare(lastSkyDomeMultiplier, skyDomeMultiplier) != 0) {
-            skyDomeInfo.colorTexture = skyTextureAsset.getHandle();
-            skyDomeInfo.transmittanceTexture = skyTransmittanceAsset != null ? skyTransmittanceAsset.getHandle() : 0;
+        long colorTexture = skyTextureAsset.getHandle();
+        long transmittanceTexture = desiredAtmosphere != null ? skyTransmittanceAsset.getHandle() : 0;
+        skyDomeChanged |= skyLightInfo.atmosphereExt != desiredAtmosphere
+                || skyDomeInfo.colorTexture != colorTexture || skyDomeInfo.transmittanceTexture != transmittanceTexture
+                || Float.compare(lastSkyDomeMultiplier, skyDomeMultiplier) != 0;
+        if (!domeAlive || skyDomeChanged) {
+            skyDomeInfo.colorTexture = colorTexture;
+            skyDomeInfo.transmittanceTexture = transmittanceTexture;
             skyLightInfo.radiance.x = skyDomeMultiplier;
             skyLightInfo.radiance.y = skyDomeMultiplier;
             skyLightInfo.radiance.z = skyDomeMultiplier;
@@ -327,10 +324,7 @@ public class SkyRenderer {
                 KavoraLightStore.get().create(skyDomeLightAsset);
             }
             lastSkyDomeMultiplier = skyDomeMultiplier;
-            if (desiredAtmosphere != null) {
-                lastAirWeather = weather;
-                atmosphereInfoChanged = false;
-            }
+            skyDomeChanged = false;
         }
         if (skyDomeLightAsset.isAlive()) {
             try (ProfileScope ignored =
@@ -398,16 +392,10 @@ public class SkyRenderer {
     private void regenerateSkyTexture(
             RemixAPI api,
             LightManager.SkyLightState lightState, float observerHeight, float seaLevelMeters) {
-        // All published assets must be live for a skip to be safe. They are released whenever the world
+        // Both baked textures must be live for a skip to be safe. They are released whenever the world
         // changes, and a world whose time never advances keeps the parameters constant forever,
         // so gating on the parameters alone would never rebuild them and the dome would stay black.
-        boolean publishedOutputValid = skyTextureAsset != null
-                && skyTextureAsset.isAlive()
-                && skyDomeLightAsset != null
-                && skyDomeLightAsset.isAlive()
-                && skyTransmittanceAsset != null && skyTransmittanceAsset.isAlive()
-                && airTransmittanceLutAsset != null && airTransmittanceLutAsset.isAlive()
-                && airScatteringLutAsset != null && airScatteringLutAsset.isAlive();
+        boolean publishedOutputValid = hasAtmosphericTextures();
         ByteBuffer pixelBuf = atmosphericGenerator.generate(
                 lightState,
                 atmosphericMean,
@@ -418,7 +406,6 @@ public class SkyRenderer {
         if (pixelBuf == null) {
             return;
         }
-        publishAtmosphereModel();
         String auditDirectory = System.getProperty("kavora.skySnapshotDirectory");
         if (auditDirectory != null) {
             byte[] pixels = new byte[pixelBuf.remaining()];
@@ -441,27 +428,40 @@ public class SkyRenderer {
         try (ProfileScope ignored =
                 ProfileScope.begin("Sky.Atmosphere.Upload")
                         .bytes(AtmosphericSkyGenerator.OUTPUT_BYTES)) {
-            if (skyTextureAsset == null || !skyTextureAsset.isAlive()) {
-                destroyAsset(skyTextureAsset);
+            if (!publishedOutputValid) {
                 ByteBuffer ownedPixels =
                         DirectBufferPool.acquire(
                                 AtmosphericSkyGenerator.OUTPUT_BYTES);
                 ownedPixels.put(pixelBuf);
                 ownedPixels.flip();
                 pixelBuf.position(0);
-                skyTextureAsset = createSkyTexture(ownedPixels);
-                ByteBuffer transmission = DirectBufferPool.acquire(SKY_H * 8);
-                transmission.put(atmosphericGenerator.transmittance().duplicate()).flip();
+                KavoraTexture newSky = createSkyTexture(ownedPixels);
+                KavoraTexture newTransmission;
+                try {
+                    ByteBuffer transmission = DirectBufferPool.acquire(SKY_H * 8);
+                    transmission.put(atmosphericGenerator.transmittance().duplicate()).flip();
+                    newTransmission = KavoraTextureStore.get().create(
+                            new KavoraTexture(1, SKY_H, TextureFormat.RGBA16_SFLOAT, 0, transmission));
+                } catch (RuntimeException e) {
+                    destroyAsset(newSky);
+                    throw e;
+                }
+                destroyAsset(skyTextureAsset);
                 destroyAsset(skyTransmittanceAsset);
-                skyTransmittanceAsset = KavoraTextureStore.get().create(
-                        new KavoraTexture(1, SKY_H, TextureFormat.RGBA16_SFLOAT, 0, transmission));
+                skyTextureAsset = newSky;
+                skyTransmittanceAsset = newTransmission;
             } else {
                 updateAtmosphericTexture(api, pixelBuf);
             }
         }
     }
 
-    /** Publishes each immutable table once per asset lifetime, using the completed sky's light state. */
+    private boolean hasAtmosphericTextures() {
+        return skyTextureAsset != null && skyTextureAsset.isAlive()
+                && skyTransmittanceAsset != null && skyTransmittanceAsset.isAlive();
+    }
+
+    /** Publishes each immutable table once per asset lifetime. */
     private void publishAtmosphereModel() {
         if (airTransmittanceLutAsset == null || !airTransmittanceLutAsset.isAlive()) {
             destroyAsset(airTransmittanceLutAsset);
@@ -471,10 +471,11 @@ public class SkyRenderer {
             destroyAsset(airScatteringLutAsset);
             airScatteringLutAsset = createAirTable(1, AtmosphericSkyGenerator.SCATTERING_WIDTH, AtmosphericSkyGenerator.SCATTERING_HEIGHT);
         }
-        atmosphereInfo.transmittanceLut = airTransmittanceLutAsset.getHandle();
-        atmosphereInfo.scatteringLut = airScatteringLutAsset.getHandle();
-        hasAtmosphericTransport = true;
-        atmosphereInfoChanged = true;
+        long transmittanceLut = airTransmittanceLutAsset.getHandle();
+        long scatteringLut = airScatteringLutAsset.getHandle();
+        skyDomeChanged |= atmosphereInfo.transmittanceLut != transmittanceLut || atmosphereInfo.scatteringLut != scatteringLut;
+        atmosphereInfo.transmittanceLut = transmittanceLut;
+        atmosphereInfo.scatteringLut = scatteringLut;
     }
 
     private KavoraTexture createAirTable(int index, int width, int height) {
@@ -606,8 +607,7 @@ public class SkyRenderer {
         airTransmittanceLutAsset = null;
         destroyAsset(airScatteringLutAsset);
         airScatteringLutAsset = null;
-        hasAtmosphericTransport = false;
-        atmosphereInfoChanged = false;
+        skyDomeChanged = false;
         atmosphericTexturePatch.pixelData = null;
         transmittanceTexturePatch.pixelData = null;
         destroyAsset(overcastDomeLightAsset);
@@ -618,7 +618,6 @@ public class SkyRenderer {
         skyAmbientRectLight = null;
         lastWeatherOpacity = -1f;
         lastSkyDomeMultiplier = Float.NaN;
-        lastAirWeather = OvercastIllumination.CLEAR;
         java.util.Arrays.fill(atmosphericMean, 0f);
     }
 

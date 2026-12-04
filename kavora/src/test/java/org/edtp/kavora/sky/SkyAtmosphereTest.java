@@ -3,11 +3,43 @@
  */
 package org.edtp.kavora.sky;
 
+import org.edtp.kavora.light.LightManager.SkyLightState;
+import org.edtp.kavora.sdk.LightInfoAtmosphereEXT;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SkyAtmosphereTest {
     private static final float SUN_RADIUS = (float) Math.toRadians(.265);
+
+    @Test void finiteAirTracksCurrentWorldDirectionsAndWeatherBeams() {
+        var air = new LightInfoAtmosphereEXT();
+        var sky = SkyLightState.empty();
+        sky.sunPosition()[0] = .6f;
+        sky.sunPosition()[1] = .8f;
+        sky.sunSourceRadiance()[0] = 10f;
+        sky.sunBeamRadiance()[0] = 2f;
+        sky.moonBeamRadiance()[2] = .3f;
+
+        assertTrue(AtmosphericSkyGenerator.updateAtmosphereLighting(air, sky, .9f, 63));
+        assertArrayEquals(new float[]{.6f, .8f, 0, sky.sunAngularRadius(), 0, -1, 0, sky.moonAngularRadius()},
+                air.lightDirections);
+        assertArrayEquals(new float[]{SkyLightState.irradiance(2f), 0, 0, 0, 0, 0, SkyLightState.irradiance(.3f), 0},
+                air.lightIrradiances);
+        assertFalse(AtmosphericSkyGenerator.updateAtmosphereLighting(air, sky, .9f, 63));
+
+        sky.sunPosition()[0] = -.6f;
+        assertTrue(AtmosphericSkyGenerator.updateAtmosphereLighting(air, sky, .9f, 63));
+        assertEquals(-.6f, air.lightDirections[0]);
+
+        sky.sunBeamRadiance()[0] = .1f;
+        assertTrue(AtmosphericSkyGenerator.updateAtmosphereLighting(air, sky, .9f, 63));
+        assertEquals(SkyLightState.irradiance(.1f), air.lightIrradiances[0]);
+
+        assertTrue(AtmosphericSkyGenerator.updateAtmosphereLighting(air, sky, .8f, 70));
+        assertEquals(.8f, air.mieAnisotropy);
+        assertEquals(70f, air.seaLevelMeters);
+        assertFalse(AtmosphericSkyGenerator.updateAtmosphereLighting(air, sky, .8f, 70));
+    }
 
     @Test void diskTransmissionMatchesIndependentAdaptiveQuadrature() {
         // Adaptive path quadrature and 128-point disk integration, without a lookup table.

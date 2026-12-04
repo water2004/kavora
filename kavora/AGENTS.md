@@ -190,10 +190,10 @@ lighting. Sea level defines air density, not an opaque proxy surface: density
 continues below it to an optically opaque integration boundary. Actual terrain
 provides visible solid surfaces. The upper irradiance is cosine weighted.
 The static tables are read back once and published through the ordinary
-immutable texture store. Volumetric mode submits `LightInfoAtmosphereEXT` with
-the completed sky's light-state snapshot so native finite rays use the same
-optical model. Classic mode keeps the complete dome and authored weather
-composition. Diagnostic exports remain opt-in.
+immutable texture store. Volumetric mode submits the current frame's celestial
+directions and irradiance through `LightInfoAtmosphereEXT`. The panorama and
+its transmission publish together when their bake completes. Classic mode keeps
+the dome and authored weather composition. Diagnostic exports remain opt-in.
 
 **Night sky.** `NightSkyState` publishes host lunar phase, star visibility, rotation and world
 clock separately from artistic controls. Native `NightSky` owns a static scalar

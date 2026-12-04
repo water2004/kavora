@@ -107,9 +107,8 @@ final class AtmosphericSkyGenerator {
         destination.put(transportTables[index].duplicate()).flip();
     }
 
-    /** Publishes the optical model and the celestial beams incident on the local air. */
-    void describeAtmosphere(LightInfoAtmosphereEXT air, OvercastIllumination weather) {
-        air.seaLevelMeters = completedSkyParameters.getFloat(72);
+    /** Sets the optical constants used by the immutable transport tables. */
+    static void describeAtmosphereModel(LightInfoAtmosphereEXT air) {
         air.innerRadius = (float) SkyAtmosphere.INNER_RADIUS;
         air.lowerDepth = (float) SkyAtmosphere.LOWER_DEPTH;
         air.atmosphereHeight = (float) SkyAtmosphere.ATMOSPHERE_HEIGHT;
@@ -120,16 +119,31 @@ final class AtmosphericSkyGenerator {
         air.mieExtinction = (float) SkyAtmosphere.MIE_EXTINCTION;
         air.mieHeight = (float) SkyAtmosphere.MIE_HEIGHT;
         air.mieAlbedo = (float) SkyAtmosphere.MIE_ALBEDO;
-        air.mieAnisotropy = completedSkyParameters.getFloat(64);
-        for (int light = 0; light < 2; light++) {
-            int start = light * 4;
-            float beam = light == 0 ? weather.sunBeam() : weather.moonBeam();
-            for (int channel = 0; channel < 4; channel++) {
-                float direction = completedSkyParameters.getFloat(light * 16 + channel * 4);
-                air.lightDirections[start + channel] = channel == 0 ? -direction : direction;
-                air.lightIrradiances[start + channel] = beam * completedSkyParameters.getFloat(32 + light * 16 + channel * 4);
-            }
+    }
+
+    /** Updates finite-ray lighting from the current celestial state, independently of panorama readback. */
+    static boolean updateAtmosphereLighting(LightInfoAtmosphereEXT air, SkyLightState lightState,
+            float mieScatteringAnisotropy, float seaLevelMeters) {
+        boolean changed = air.seaLevelMeters != seaLevelMeters || air.mieAnisotropy != mieScatteringAnisotropy;
+        air.seaLevelMeters = seaLevelMeters;
+        air.mieAnisotropy = mieScatteringAnisotropy;
+        changed |= updateAirLight(air, 0, lightState.sunPosition(), lightState.sunAngularRadius(), lightState.sunBeamRadiance());
+        changed |= updateAirLight(air, 4, lightState.moonPosition(), lightState.moonAngularRadius(), lightState.moonBeamRadiance());
+        return changed;
+    }
+
+    private static boolean updateAirLight(LightInfoAtmosphereEXT air, int start,
+            float[] position, float angularRadius, float[] beamRadiance) {
+        boolean changed = air.lightDirections[start + 3] != angularRadius;
+        air.lightDirections[start + 3] = angularRadius;
+        for (int channel = 0; channel < 3; channel++) {
+            int index = start + channel;
+            float irradiance = SkyLightState.irradiance(beamRadiance[channel]);
+            changed |= air.lightDirections[index] != position[channel] || air.lightIrradiances[index] != irradiance;
+            air.lightDirections[index] = position[channel];
+            air.lightIrradiances[index] = irradiance;
         }
+        return changed;
     }
 
     /** Explicit diagnostics reuse the immutable tables used by native finite-ray transport. */
