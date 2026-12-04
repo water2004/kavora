@@ -39,7 +39,6 @@ public abstract class VulkanDeviceMixin {
     @WrapOperation(method = "close", at = @At(value = "INVOKE",
             target = "Lorg/lwjgl/vulkan/VK12;vkDestroyDevice(Lorg/lwjgl/vulkan/VkDevice;Lorg/lwjgl/vulkan/VkAllocationCallbacks;)V"))
     private void kavora$destroyHostDevice(VkDevice device, VkAllocationCallbacks allocator, Operation<Void> original) {
-        NativeRuntime.beforeDeviceDestroy(device.address());
-        original.call(device, allocator);
+        NativeRuntime.destroyHostDevice(device.address(), () -> original.call(device, allocator));
     }
 }

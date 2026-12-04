@@ -23,6 +23,8 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Render-thread ownership of the runtime across Vulkan device creation and renderer startup. */
 public final class NativeRuntime {
@@ -35,6 +37,7 @@ public final class NativeRuntime {
     private static String[] instanceExtensions;
     private static long sharedDevice;
     private static boolean adopted;
+    private static volatile DeviceDestruction sharedDeviceDestruction;
     private static boolean started;
     private static long windowHandle;
     private static long sdlWindow;
@@ -137,6 +140,7 @@ public final class NativeRuntime {
     public static void adoptVulkanDevice(VkDevice device) {
         if (device.address() != sharedDevice || adopted) throw new IllegalStateException("Invalid shared Vulkan device adoption");
         api().adoptVulkanDevice(sharedDevice);
+        sharedDeviceDestruction = null;
         adopted = true;
     }
 
@@ -173,6 +177,38 @@ public final class NativeRuntime {
             sharedDevice = 0;
             adopted = false;
         }
+    }
+
+    public static void destroyHostDevice(long device, Runnable destroy) {
+        boolean shared = adopted && device == sharedDevice;
+        beforeDeviceDestroy(device);
+        if (!shared) {
+            destroy.run();
+            return;
+        }
+
+        var destruction = new DeviceDestruction();
+        long startedAt = System.nanoTime();
+        sharedDeviceDestruction = destruction;
+        try {
+            destroy.run();
+        } finally {
+            destruction.finishedAt = System.nanoTime();
+            destruction.finished.countDown();
+            LOGGER.info("Shared Vulkan device destruction took {} ms",
+                    TimeUnit.NANOSECONDS.toMillis(destruction.finishedAt - startedAt));
+        }
+    }
+
+    public static boolean waitForSharedDeviceDestruction(long watchdogStartedAt) throws InterruptedException {
+        var destruction = sharedDeviceDestruction;
+        return destruction != null && destruction.finished.await(2, TimeUnit.MINUTES)
+                && destruction.finishedAt - watchdogStartedAt >= 0;
+    }
+
+    private static final class DeviceDestruction {
+        private final CountDownLatch finished = new CountDownLatch(1);
+        private long finishedAt;
     }
 
     public static void beforeInstanceDestroy(long handle) {

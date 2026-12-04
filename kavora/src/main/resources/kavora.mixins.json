@@ -27,6 +27,7 @@
         "ClientChunkManagerMixin",
         "ClientChunkMixin",
         "ClientClockInstanceAccessor",
+        "ClientShutdownWatchdogMixin",
         "ClientWorldColorMixin",
         "ClientWorldMixin",
         "CloudRendererMixin",
