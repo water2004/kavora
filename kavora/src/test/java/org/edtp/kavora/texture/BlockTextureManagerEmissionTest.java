@@ -58,6 +58,14 @@ class BlockTextureManagerEmissionTest {
     }
 
     @Test
+    void itemGlowAlphaBlendsWithoutBecomingARefractiveVolume() {
+        assertEquals(BlockTextureManager.L_ITEM_BLEND,
+                BlockTextureManager.layerType("item_blend"));
+        assertTrue(BlockTextureManager.isBlendedLayer(BlockTextureManager.L_ITEM_BLEND));
+        assertFalse(BlockTextureManager.isTranslucentLayer(BlockTextureManager.L_ITEM_BLEND));
+    }
+
+    @Test
     void lensMaterialScalesItsEmissionIndependently() {
         assertEquals(0.0f, BlockTextureManager.scaledEmissionIntensity(100.0f, 0.0f));
         assertEquals(100.0f, BlockTextureManager.scaledEmissionIntensity(100.0f, 1.0f));

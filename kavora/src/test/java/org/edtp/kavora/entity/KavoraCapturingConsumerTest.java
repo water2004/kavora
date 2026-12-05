@@ -29,6 +29,7 @@ import net.minecraft.resources.Identifier;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -68,7 +69,11 @@ class KavoraCapturingConsumerTest {
     }
 
     private static BakedQuad bakedQuad(int[] data, Direction direction, TextureAtlasSprite sprite) {
-        var material = new BakedQuad.MaterialInfo(sprite, null, null, null, null, -1, null, 0);
+        return bakedQuad(data, direction, sprite, -1);
+    }
+
+    private static BakedQuad bakedQuad(int[] data, Direction direction, TextureAtlasSprite sprite, int tintIndex) {
+        var material = new BakedQuad.MaterialInfo(sprite, null, null, null, null, tintIndex, null, 0);
         Vector3f[] positions = new Vector3f[4];
         long[] uv = new long[4];
         for (int i = 0; i < 4; i++) {
@@ -100,6 +105,28 @@ class KavoraCapturingConsumerTest {
         assertEquals(7, EntityRenderContext.get().getBoneTransforms().getFirst().m30());
         assertEquals(1, EntityRenderContext.get().getBoneCount());
     }
+    @Test
+    void quadInstanceTintIndicesAreNotItemModelLayers() {
+        // Moving blocks also render baked quads with a QuadInstance, and
+        // ordinary models use tintIndex for dye. Only an ItemModelGenerator tag
+        // identifies a generated item layer, so these quads stay one part.
+        EntityRenderContext.get().begin(true);
+        var pose = new PoseStack();
+        var instance = new com.mojang.blaze3d.vertex.QuadInstance();
+        instance.setColor(-1);
+        instance.setOverlayCoords(OverlayTexture.NO_OVERLAY);
+        int[] face = quadVertexData(new float[][] {{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}});
+
+        KavoraCapturingConsumer consumer = new KavoraCapturingConsumer(null, true);
+        consumer.putBakedQuad(pose.last(), bakedQuad(face, Direction.SOUTH, null, 0), instance);
+        consumer.putBakedQuad(pose.last(), bakedQuad(face, Direction.SOUTH, null, 1), instance);
+        consumer.finishOpenVertex();
+
+        assertEquals(1, consumer.getPartCount());
+        assertFalse(consumer.isGeneratedItemPart(0));
+        assertEquals(0, consumer.getPartGeneratedItemLayer(0));
+    }
+
     private static int[] quadVertexData(float[][] positions) {
         int[] vd = new int[32];
         for (int v = 0; v < 4; v++) {
