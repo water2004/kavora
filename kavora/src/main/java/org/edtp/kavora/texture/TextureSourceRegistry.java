@@ -90,11 +90,13 @@ public final class TextureSourceRegistry {
     public static synchronized DynamicTextureCache.Pixels pixels(GpuTexture texture) {
         GlyphPageMirror page = GLYPHS.get(texture);
         return page == null ? findPixels(texture) : new DynamicTextureCache.Pixels(
-                page.data(), GlyphPageMirror.PAGE_SIZE, GlyphPageMirror.PAGE_SIZE, page.version());
+                page.data(), page.width(), page.height(), page.version());
     }
 
-    public static synchronized void registerGlyph(GpuTexture texture, GlyphPageMirror mirror) {
+    public static synchronized GlyphPageMirror registerGlyph(GpuTexture texture, boolean intensity) {
+        GlyphPageMirror mirror = new GlyphPageMirror(texture.getWidth(0), texture.getHeight(0), intensity);
         GLYPHS.put(texture, mirror);
+        return mirror;
     }
 
     /** Mirrors a bitmap glyph from the original image used for Minecraft's GPU buffer copy. */

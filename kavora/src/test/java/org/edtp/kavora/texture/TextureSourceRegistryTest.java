@@ -82,8 +82,7 @@ class TextureSourceRegistryTest {
     @Test
     void glyphCoverageIsMirroredByDeviceTextureWithoutAResourceIdentifier() {
         FakeTexture gpu = new FakeTexture(256, 256, GpuFormat.R8_UNORM);
-        GlyphPageMirror mirror = new GlyphPageMirror(true);
-        TextureSourceRegistry.registerGlyph(gpu, mirror);
+        GlyphPageMirror mirror = TextureSourceRegistry.registerGlyph(gpu, true);
         Identifier id = Identifier.withDefaultNamespace("test/glyph-coverage");
         TextureOwner owner = new TextureOwner(gpu);
         TextureSourceRegistry.register(id, owner, owner.getTexture());
@@ -94,6 +93,22 @@ class TextureSourceRegistryTest {
         assertArrayEquals(new byte[] {42, 42, 42, 42}, java.util.Arrays.copyOfRange(pixels.data(), start, start + 4));
         assertArrayEquals(new byte[] {42, 42, 42, 42}, java.util.Arrays.copyOfRange(
                 DynamicTextureCache.get(id).data(), start, start + 4));
+        TextureSourceRegistry.release(gpu);
+    }
+
+    @Test
+    void glyphMirrorUsesTheFontPageSizeAtRegistration() {
+        FakeTexture gpu = new FakeTexture(512, 512, GpuFormat.R8_UNORM);
+        TextureSourceRegistry.registerGlyph(gpu, true);
+
+        byte[] glyph = new byte[16 * 16];
+        glyph[0] = 42;
+        TextureSourceRegistry.upload(gpu, ByteBuffer.wrap(glyph), 0, 0, 6, 247, 16, 16);
+
+        DynamicTextureCache.Pixels pixels = TextureSourceRegistry.pixels(gpu);
+        assertEquals(512, pixels.width());
+        assertEquals(512, pixels.height());
+        assertEquals(42, pixels.data()[((247 * 512) + 6) * 4]);
         TextureSourceRegistry.release(gpu);
     }
 

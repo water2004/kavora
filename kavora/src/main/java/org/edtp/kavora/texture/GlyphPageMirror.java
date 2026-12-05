@@ -14,8 +14,6 @@ import java.nio.ByteBuffer;
  */
 public final class GlyphPageMirror {
 
-    /** Side of every page in pixels, as {@code GlyphAtlasTexture} hardcodes it for slots and UVs. */
-    public static final int PAGE_SIZE = 256;
     private static final int CHANNELS = 4;
 
     /** Implemented by the glyph atlas texture, so the page is reachable from the texture object. */
@@ -23,30 +21,44 @@ public final class GlyphPageMirror {
         GlyphPageMirror kavora$glyphPageMirror();
     }
 
-    /**
-     * Shared by every page so that a page re-created under the same texture id after a
-     * font reload is newer than the page it replaces: its consumer must re-upload rather
-     * than keep the predecessor's slots.
-     */
-
     private final boolean intensity;
-    private final byte[] data = new byte[PAGE_SIZE * PAGE_SIZE * CHANNELS];
+    private final byte[] data;
+    private final int width;
+    private final int height;
     private long version;
 
     /**
+     * @param width     backing texture width in pixels
+     * @param height    backing texture height in pixels
      * @param intensity whether the page is an R8 texture read as coverage, which is the
      *                  case for a font whose glyphs report no colour, such as TrueType
      */
-    public GlyphPageMirror(boolean intensity) {
+    public GlyphPageMirror(int width, int height, boolean intensity) {
+        this.width = width;
+        this.height = height;
         this.intensity = intensity;
+        this.data = new byte[width * height * CHANNELS];
     }
 
-    /** Tightly packed RGBA rows, {@link #PAGE_SIZE} square. Mutated in place by {@link #blit}. */
+    /** Tightly packed RGBA rows, {@link #width} by {@link #height}. Mutated in place by {@link #blit}. */
     public byte[] data() {
         return data;
     }
 
-    /** Advances with every glyph; 0 until the first glyph lands. */
+    /** Backing texture width in pixels. */
+    public int width() {
+        return width;
+    }
+
+    /** Backing texture height in pixels. */
+    public int height() {
+        return height;
+    }
+
+    /**
+     * Zero until the first upload. The shared version counter makes a reloaded
+     * page's uploads newer than those of the page it replaces.
+     */
     public long version() {
         return version;
     }
@@ -65,14 +77,14 @@ public final class GlyphPageMirror {
      */
     public void blit(int x, int y, int width, int height, int channels, ByteBuffer src, int srcRowPitch) {
         if (x < 0 || y < 0 || width < 0 || height < 0
-                || x + width > PAGE_SIZE || y + height > PAGE_SIZE) {
+                || x + width > this.width || y + height > this.height) {
             throw new IllegalArgumentException("glyph " + width + "x" + height + " at " + x + "," + y
-                    + " does not fit a " + PAGE_SIZE + "x" + PAGE_SIZE + " page");
+                    + " does not fit a " + this.width + "x" + this.height + " page");
         }
         int srcRow = src.position();
         for (int row = 0; row < height; row++, srcRow += srcRowPitch) {
             int s = srcRow;
-            int d = ((y + row) * PAGE_SIZE + x) * CHANNELS;
+            int d = ((y + row) * this.width + x) * CHANNELS;
             for (int col = 0; col < width; col++, s += channels, d += CHANNELS) {
                 int r = src.get(s) & 0xFF;
                 int g = channels > 1 ? src.get(s + 1) & 0xFF : 0;
