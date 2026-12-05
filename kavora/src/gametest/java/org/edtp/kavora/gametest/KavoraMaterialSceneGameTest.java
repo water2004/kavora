@@ -199,6 +199,26 @@ public final class KavoraMaterialSceneGameTest implements FabricClientGameTest {
         });
     }
 
+    private static void checkSnow(ClientGameTestContext context, TestSingleplayerContext world) {
+        world.getServer().runOnServer(server -> KavoraSceneFixtures.commands(server,
+                "fillbiome 0 -64 -32 23 -48 7 minecraft:snowy_plains"));
+        context.waitFor(client -> {
+            var weather = client.gameRenderer.gameRenderState().levelRenderState.weatherRenderState;
+            return !weather.rainColumns.isEmpty() && !weather.snowColumns.isEmpty()
+                    && KavoraMod.renderer.getWeatherRenderer().getLastDrawCount() == 2;
+        }, 200);
+        capture(context, world, "materials-mixed-precipitation");
+
+        world.getServer().runOnServer(server -> KavoraSceneFixtures.commands(server,
+                "fillbiome -24 -64 -32 -1 -48 7 minecraft:snowy_plains"));
+        context.waitFor(client -> {
+            var weather = client.gameRenderer.gameRenderState().levelRenderState.weatherRenderState;
+            return weather.rainColumns.isEmpty() && !weather.snowColumns.isEmpty()
+                    && KavoraMod.renderer.getWeatherRenderer().getLastDrawCount() == 1;
+        }, 200);
+        capture(context, world, "materials-snow");
+    }
+
     private static void checkStainedGlass(ClientGameTestContext context, TestSingleplayerContext world) {
         world.getServer().runOnServer(server -> {
             var rules = server.getGameRules();
