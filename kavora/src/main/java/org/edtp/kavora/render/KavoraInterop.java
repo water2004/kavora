@@ -23,6 +23,7 @@ public interface KavoraInterop extends SceneCompletion, AutoCloseable {
     long copiedSnapshotBytes();
     long clientDoneValue();
     boolean isSceneReady();
+    boolean hasOutputExtent(int width, int height);
     int renderWidth();
     int renderHeight();
     @Override void close();

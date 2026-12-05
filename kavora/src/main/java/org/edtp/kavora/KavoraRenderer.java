@@ -638,10 +638,10 @@ public class KavoraRenderer {
                 && KavoraMod.isRtxEnabled() && isSceneReady();
     }
 
-    public void takeOfflineScreenshot(int height, int samples, KavoraSettings quality) {
+    public void takeOfflineScreenshot(int height, int samples, int dlssProfile, boolean rayReconstruction, KavoraSettings quality) {
         if (!canTakeOfflineScreenshot()) return;
         var client = Minecraft.getInstance();
-        offlineScreenshot = new OfflineScreenshot(client, height, samples, quality);
+        offlineScreenshot = new OfflineScreenshot(client, height, samples, dlssProfile, rayReconstruction, quality);
         client.gui.setScreen(null);
     }
 
@@ -728,12 +728,10 @@ public class KavoraRenderer {
         try (ProfileScope ignored = ProfileScope.begin("Interop.RemixToClient")) {
             presentation.acquireImages();
             var client = Minecraft.getInstance();
-            if (!KavoraMod.isRtxEnabled() || !interop.blitColor(client.gameRenderer.mainRenderTarget().getColorTexture())) {
-                return false;
-            }
+            boolean visible = KavoraMod.isRtxEnabled() && interop.blitColor(client.gameRenderer.mainRenderTarget().getColorTexture());
             var screenshot = activeOfflineScreenshot();
-            if (screenshot != null && interop.isSceneReady()) screenshot.onComposited(remixApi, interop);
-            return true;
+            if (screenshot != null) screenshot.onComposited(remixApi, interop);
+            return visible;
         }
     }
 

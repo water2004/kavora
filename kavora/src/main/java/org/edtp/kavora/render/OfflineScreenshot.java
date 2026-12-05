@@ -24,6 +24,9 @@ public final class OfflineScreenshot {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(OfflineScreenshot.class);
     private static final String PROGRESS_KEY = "rtx.accumulation.offlineScreenshotProgress";
+    private static final int ACCUMULATION_ONLY = -1;
+    private static final int SURFACE_NRC_FAILED = -2;
+    private static final int ALLOCATION_FAILED = -3;
 
     private final Minecraft client;
     private final ClientLevel level;
@@ -35,11 +38,14 @@ public final class OfflineScreenshot {
     private Phase phase = Phase.QUEUED;
     private int completed;
 
-    public OfflineScreenshot(Minecraft client, int targetHeight, int samples, KavoraSettings quality) {
+    public OfflineScreenshot(Minecraft client, int targetHeight, int samples, int dlssProfile, boolean rayReconstruction,
+                             KavoraSettings quality) {
         this.client = client;
         this.level = client.level;
         this.samples = samples;
-        this.nativeSettings = samples + "\n" + KavoraQualityPresets.offlineNativeOptions(quality);
+        this.nativeSettings = samples + "\nrtx.enableRayReconstruction = " + rayReconstruction
+                + "\nrtx.qualityDLSS = " + dlssProfile + "\n"
+                + KavoraQualityPresets.offlineNativeOptions(quality);
         this.proceduralClouds = (Boolean) quality.byId("clouds.procedural").get();
         var color = client.gameRenderer.mainRenderTarget().getColorTexture();
         replay.sceneHeight = targetHeight == 0 ? color.getHeight(0) : targetHeight;
@@ -71,18 +77,27 @@ public final class OfflineScreenshot {
 
     public void onComposited(RemixAPI api, KavoraInterop images) {
         try {
-            completed = Integer.parseInt(api.getConfigVariableResolved(PROGRESS_KEY));
-            if (completed < samples) return;
-            if (images.renderWidth() != replay.sceneWidth || images.renderHeight() != replay.sceneHeight) {
+            int progress = Integer.parseInt(api.getConfigVariableResolved(PROGRESS_KEY));
+            boolean accumulationOnly = progress == ACCUMULATION_ONLY;
+            if (progress < 0 && !accumulationOnly) {
+                throw new IllegalStateException(switch (progress) {
+                    case SURFACE_NRC_FAILED -> "Offline screenshot Surface NRC query and training failed";
+                    case ALLOCATION_FAILED -> "Offline screenshot render resource allocation failed";
+                    default -> "Offline screenshot failed (runtime status " + progress + ")";
+                });
+            }
+            completed = accumulationOnly ? samples : progress;
+            if (completed < samples || !images.isSceneReady()) return;
+            if (!images.hasOutputExtent(replay.sceneWidth, replay.sceneHeight)) {
                 throw new IllegalStateException("Unexpected offline screenshot extent");
             }
-            save(images);
+            save(images, accumulationOnly);
         } catch (RuntimeException failure) {
             fail(failure);
         }
     }
 
-    private void save(KavoraInterop images) {
+    private void save(KavoraInterop images, boolean accumulationOnly) {
         var target = new TextureTarget("Kavora offline screenshot", replay.sceneWidth, replay.sceneHeight,
                 GpuFormat.RGBA16_FLOAT, null);
         try {
@@ -92,6 +107,7 @@ public final class OfflineScreenshot {
             Screenshot.grab(client.gameDirectory, target, message -> client.execute(() -> {
                 target.destroyBuffers();
                 phase = Phase.FINISHED;
+                if (accumulationOnly) client.showDebugChat(text("accumulation_only"));
                 client.showDebugChat(message);
             }));
         } catch (RuntimeException failure) {

@@ -742,7 +742,7 @@ namespace dxvk
   NGXDLSSContext::OptimalSettings NGXDLSSContext::queryOptimalSettings(const uint32_t displaySize[2], NVSDK_NGX_PerfQuality_Value perfQuality) const
   {
     ScopedCpuProfileZone();
-    OptimalSettings settings;
+    OptimalSettings settings = {};
     // Note: Deprecated, should not be used but still must be passed into the query function.
     float dummySharpness;
 
@@ -900,7 +900,7 @@ namespace dxvk
 
   NGXRayReconstructionContext::QuerySettings NGXRayReconstructionContext::queryOptimalSettings(const uint32_t displaySize[2], NVSDK_NGX_PerfQuality_Value perfQuality) const {
     ScopedCpuProfileZone();
-    QuerySettings settings;
+    QuerySettings settings = {};
     // Note: Deprecated, should not be used but still must be passed into the query function.
     float dummySharpness;
 

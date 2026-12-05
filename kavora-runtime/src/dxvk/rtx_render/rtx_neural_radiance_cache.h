@@ -290,10 +290,12 @@ namespace dxvk {
 
     nrc_uint2              m_activeTrainingDimensions = nrc_uint2 { UINT32_MAX, UINT32_MAX };
     // Holds the render dimensions that NRC launches over and maps training cells to.
-    // ContextSettings::frameDimensions can be smaller, see calculateQueryDimensions.
+    // ContextSettings::frameDimensions only describes SDK query storage.
     nrc_uint2              m_renderDimensions = nrc_uint2 { 0, 0 };
     std::atomic<bool>      m_frameReady = false;
     std::atomic<bool>      m_failed = false;
+    bool                   m_frameBegun = false;
+    bool                   m_recreateContext = false;
     std::atomic<uint32_t>   m_numberOfTrainingRecords = 0;   // Number of training records reported by NRC - reported with kMaxFramesInFlight frame delay
     float                  m_smoothedNumberOfTrainingRecords = 0.f;
     uint32_t               m_smoothingResetFrameIdx = UINT32_MAX;

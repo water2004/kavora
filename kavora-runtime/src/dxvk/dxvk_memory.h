@@ -22,10 +22,16 @@
 #pragma once
 
 #include "dxvk_adapter.h"
+#include "../util/util_error.h"
 
 namespace dxvk {
   
   class DxvkMemoryAllocator;
+
+  class DxvkMemoryAllocationError : public DxvkError {
+  public:
+    using DxvkError::DxvkError;
+  };
   class DxvkMemoryChunk;
   
   /**

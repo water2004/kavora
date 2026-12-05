@@ -180,7 +180,8 @@ namespace dxvk {
 
   void CameraManager::processExternalCamera(CameraType::Enum type,
                                             const Matrix4& worldToView,
-                                            const Matrix4& viewToProjection) {
+                                            const Matrix4& viewToProjection,
+                                            uint32_t flags) {
     DecomposeProjectionParams decomposeProjectionParams = getOrDecomposeProjection(viewToProjection);
 
     auto& camera = getCamera(type);
@@ -194,7 +195,8 @@ namespace dxvk {
       decomposeProjectionParams.aspectRatio,
       decomposeProjectionParams.nearPlane,
       decomposeProjectionParams.farPlane,
-      decomposeProjectionParams.isLHS);
+      decomposeProjectionParams.isLHS,
+      flags);
     if (type == CameraType::RenderToTexture && previousFrame != frameId) {
       m_renderTargetHistoryValid = frameId != 0 && previousFrame == frameId - 1 && !cut;
     }

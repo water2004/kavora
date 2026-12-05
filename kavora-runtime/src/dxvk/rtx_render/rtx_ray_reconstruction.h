@@ -90,7 +90,7 @@ namespace dxvk {
 
     void showRayReconstructionImguiSettings(bool showAdvancedSettings);
 
-    void dispatch(
+    bool dispatch(
       Rc<RtxContext> ctx,
       DxvkBarrierSet& barriers,
       DispatchResources resources,

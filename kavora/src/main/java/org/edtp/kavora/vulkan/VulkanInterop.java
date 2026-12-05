@@ -137,6 +137,9 @@ public final class VulkanInterop implements KavoraInterop {
     }
 
     public boolean isSceneReady() { return info.frameStatus.isRaytraced(); }
+    public boolean hasOutputExtent(int width, int height) {
+        return info.color.width == width && info.color.height == height;
+    }
     public int renderWidth() { return info.depth.width; }
     public int renderHeight() { return info.depth.height; }
 

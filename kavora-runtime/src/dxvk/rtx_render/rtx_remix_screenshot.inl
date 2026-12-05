@@ -7,8 +7,14 @@ void submitExternalCamera(dxvk::DxvkContext* ctx, const convert::ExternalCameraI
   if (camera.sceneOrigin)
     setExternalSceneOrigin(ctx, *camera.sceneOrigin);
   static_cast<dxvk::RtxContext*>(ctx)->prepareScreenResolution();
-  ctx->getCommonObjects()->getSceneManager().getCameraManager()
-    .processExternalCamera(camera.type, camera.worldToView, camera.viewToProjection);
+  auto* common = ctx->getCommonObjects();
+  uint32_t flags = dxvk::RtCamera::UpdateNormal;
+  // The average is centred on the pixel. Render its final sample and guides
+  // at the same centre so RR receives a consistent footprint and zero jitter.
+  if (common->metaComposite().needsCenteredScreenshotGuides())
+    flags |= dxvk::RtCamera::DisableJitter;
+  common->getSceneManager().getCameraManager()
+    .processExternalCamera(camera.type, camera.worldToView, camera.viewToProjection, flags);
 }
 
 // CS thread only. The host suspends scene publication and keeps the captured
@@ -23,8 +29,22 @@ public:
     if (m_options)
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
 
+    auto* common = ctx->getCommonObjects();
+    const bool rayReconstruction = config.getOption<bool>("rtx.enableRayReconstruction", false);
+    const auto profile = static_cast<dxvk::DLSSProfile>(config.getOption<int>("rtx.qualityDLSS", int(dxvk::DLSSProfile::FullResolution)));
+    if (profile > dxvk::DLSSProfile::MaxQuality && profile != dxvk::DLSSProfile::FullResolution) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const bool reconstruct = rayReconstruction || profile != dxvk::DLSSProfile::FullResolution;
+    if (reconstruct) {
+      common->metaNGXContext().waitForInitialization();
+    }
+
     config.setOption("rtx.useDenoiserReferenceMode", true);
-    config.setOption("rtx.upscalerType", int(dxvk::UpscalerType::None));
+    config.setOption("rtx.upscalerType", int(reconstruct ? dxvk::UpscalerType::DLSS : dxvk::UpscalerType::None));
+    config.setOption("rtx.qualityDLSS", int(profile));
+    config.setOption("rtx.enableDLSSEnhancement", false);
+    config.setOption("rtx.clouds.referenceViewScattering", true);
     config.setOption("rtx.accumulation.numberOfFramesToAccumulate", samples);
     config.setOption("rtx.accumulation.blendMode", 0);
     config.setOption("rtx.debugView.debugViewIdx", 0u);
@@ -36,7 +56,7 @@ public:
     constexpr dxvk::RtxOptionLayerKey key { dxvk::kRtxOptionLayerQualityKey.priority, "Offline Screenshot" };
     m_options = dxvk::RtxOptionManager::acquireLayer("", key, 1.0f, 0.1f, true, &config);
     dxvk::RtxOptionManager::applyPendingValues(ctx->getDevice().ptr(), false);
-    ctx->getCommonObjects()->metaComposite().setOfflineScreenshotActive(true);
+    common->metaComposite().setOfflineScreenshot(samples, reconstruct);
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
@@ -49,7 +69,7 @@ public:
     m_cameras = {};
     m_draws = {};
     m_lights = {};
-    ctx->getCommonObjects()->metaComposite().setOfflineScreenshotActive(false);
+    ctx->getCommonObjects()->metaComposite().setOfflineScreenshot(0);
     dxvk::RtxOptionManager::applyPendingValues(ctx->getDevice().ptr(), false);
   }
 

@@ -496,7 +496,9 @@ DxvkMemory::DxvkMemory() { }
                 (m_memHeaps[i].properties.size        >> 20), " MB total")));
       }
 
-      throw DxvkError("DxvkMemoryAllocator: Memory allocation failed");
+      // NV-DXVK start: Allow offline captures to abandon their temporary resources on allocation failure.
+      throw DxvkMemoryAllocationError("DxvkMemoryAllocator: Memory allocation failed");
+      // NV-DXVK end
     }
     
     return result;

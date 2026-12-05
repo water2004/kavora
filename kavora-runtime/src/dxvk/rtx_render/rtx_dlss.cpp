@@ -205,7 +205,7 @@ namespace dxvk {
     return true;
   }
 
-  void DxvkDLSS::dispatch(
+  bool DxvkDLSS::dispatch(
     Rc<RtxContext> ctx,
     DxvkBarrierSet& barriers,
     DLSSDispatchResources resources,
@@ -224,6 +224,9 @@ namespace dxvk {
       initializeDLSS(ctx);
       mRecreate = false;
     }
+    if (!m_dlssContext || !m_dlssContext->isDLSSInitialized()) {
+      return false;
+    }
 
     SceneManager& sceneManager = device()->getCommon()->getSceneManager();
 
@@ -233,6 +236,7 @@ namespace dxvk {
     const auto& sharedBiasCurrentColorMask = resources.get<&RaytracingFrame::m_sharedBiasCurrentColorMask>();
     const auto& finalOutput = resources.get<&RaytracingFrame::m_finalOutput>();
 
+    bool reconstructed;
     {
       // The DLSS y coordinate is pointing down
       float jitterOffset[2];
@@ -316,7 +320,7 @@ namespace dxvk {
       settings.motionVectorScale[0] = motionVectorScale[0];
       settings.motionVectorScale[1] = motionVectorScale[1];
 
-      m_dlssContext->evaluateDLSS(ctx, buffers, settings);
+      reconstructed = m_dlssContext->evaluateDLSS(ctx, buffers, settings);
 
       for (auto output : pOutputs) {
         barriers.accessImage(
@@ -334,6 +338,7 @@ namespace dxvk {
       }
       barriers.recordCommands(ctx->getCommandList());
     }
+    return reconstructed;
   }
 
   void DxvkDLSS::showImguiSettings() {
@@ -347,6 +352,9 @@ namespace dxvk {
 
     if (!m_dlssContext) {
       m_dlssContext = m_device->getCommon()->metaNGXContext().createDLSSContext();
+      if (!m_dlssContext) {
+        return;
+      }
     }
     m_dlssContext->releaseNGXFeature();
 

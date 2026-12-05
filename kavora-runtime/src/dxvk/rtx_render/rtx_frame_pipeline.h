@@ -16,7 +16,7 @@ namespace dxvk {
   class RtxFramePipeline {
   public:
     // Records one prepared scene and publishes the frame-generation inputs.
-    static void record(RtxContext& ctx, const Rc<DxvkImage>& targetImage, RtxFrameCapture capture);
+    static bool record(RtxContext& ctx, const Rc<DxvkImage>& targetImage, RtxFrameCapture capture);
 
   private:
     using FrameResources = Resources::RaytracingOutput;
@@ -45,11 +45,11 @@ namespace dxvk {
     static void dispatchComposite(RtxContext& ctx, const FrameResources& frame);
     static void dispatchReplaceCompositeWithDebugView(RtxContext& ctx, const FrameResources& frame);
 
-    static void dispatchDLSS(RtxContext& ctx, const FrameResources& frame);
+    static bool dispatchDLSS(RtxContext& ctx, const FrameResources& frame);
     static void recordUpscaling(RtxContext& ctx, const FrameResources& frame, RtxFrameCapture capture);
     static void rememberUpscaler(RtxContext& ctx, const FrameResources& frame, RtxFrameCapture capture);
     static void prepareReconstructionExposure(RtxContext& ctx, const FrameResources& frame);
-    static void dispatchRayReconstruction(RtxContext& ctx, const FrameResources& frame);
+    static bool dispatchRayReconstruction(RtxContext& ctx, const FrameResources& frame);
     static void dispatchNIS(RtxContext& ctx, const FrameResources& frame);
     static void dispatchTemporalAA(RtxContext& ctx, const FrameResources& frame);
     static void copySceneImage(RtxContext& ctx, const FrameResources& frame);

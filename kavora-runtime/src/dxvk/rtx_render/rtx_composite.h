@@ -88,8 +88,18 @@ namespace dxvk {
     void showStochasticAlphaBlendImguiSettings();
     void showDepthBasedFogImguiSettings();
 
-    void setOfflineScreenshotActive(bool active);
-    uint32_t offlineScreenshotFrames() const { return m_offlineScreenshotFrames.load(std::memory_order_relaxed); }
+    enum class OfflineScreenshotResult : int32_t { AccumulationOnly = -1, SurfaceNrcFailed = -2, AllocationFailed = -3 };
+
+    void setOfflineScreenshot(uint32_t targetFrames, bool reconstruct = false);
+    bool isTakingOfflineScreenshot() const { return m_offlineScreenshotTargetFrames != 0; }
+    bool needsCenteredScreenshotGuides() const;
+    bool needsOfflineScreenshotReconstruction() const;
+    void publishOfflineScreenshotProgress(bool reconstructed);
+    void failOfflineScreenshot(OfflineScreenshotResult result);
+    int32_t offlineScreenshotProgress() const { return m_offlineScreenshotProgress.load(std::memory_order_relaxed); }
+    bool offlineScreenshotFailed() const {
+      return isTakingOfflineScreenshot() && offlineScreenshotProgress() < static_cast<int32_t>(OfflineScreenshotResult::AccumulationOnly);
+    }
 
   private:
     Rc<DxvkBuffer> getCompositeConstantsBuffer();
@@ -105,8 +115,9 @@ namespace dxvk {
 
     RtxAccumulation m_accumulation;
     bool m_enableAccumulation = false;
-    bool m_offlineScreenshotActive = false;
-    std::atomic<uint32_t> m_offlineScreenshotFrames { 0 };
+    uint32_t m_offlineScreenshotTargetFrames = 0;
+    bool m_reconstructOfflineScreenshot = false;
+    std::atomic<int32_t> m_offlineScreenshotProgress { 0 };
 
     // Note: we need a separate resource for the accumulated output since last final output resource is aliased.
     // On the up-side this resource is only allocated when needed

@@ -29,6 +29,7 @@
 #include "rtx_render/rtx_sparse_rendering.h"
 #include "rtx_render/rtx_ray_reconstruction.h"
 #include "dxvk_scoped_annotation.h"
+#include "rtx_composite.h"
 #include "rtx_context.h"
 #include "rtx_imgui.h"
 #include "rtx/pass/raytrace_args.h"
@@ -41,6 +42,7 @@
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/pass/integrate/integrate_indirect_binding_indices.h"
 #include "rtx/pass/nrc/nrc_resolve_binding_indices.h"
+#include "rtx/pass/volumetrics/volume_nrc.h"
 #include <rtx_shaders/nrc_resolve.h>
 
 namespace dxvk {
@@ -598,18 +600,25 @@ namespace dxvk {
       return;
     }
 
-    const Resources& resources = ctx->getCommonObjects()->getResources();
+    auto* common = ctx->getCommonObjects();
+    const Resources& resources = common->getResources();
     const nrc_uint2 renderDimensions = nrc_uint2 { frameBeginCtx.downscaledExtent.width, frameBeginCtx.downscaledExtent.height };
+    const bool reference = RtxOptions::useDenoiserReferenceMode();
 
     // Query paths are addressed by their compacted slot while sparse rendering runs on compacted storage.
     // Either signal can lag sparse rendering by a frame. The render dimensions bound both addressings,
     // so a lag only delays the fit by a frame.
     const bool queryPathsAreCompacted =
-      ctx->getCommonObjects()->metaSparseRendering().isActive() && resources.getCompactedStorageCapacity() != 0;
-    const nrc_uint2 queryDimensions = calculateQueryDimensions(resources, renderDimensions, queryPathsAreCompacted);
+      common->metaSparseRendering().isActive() && resources.getCompactedStorageCapacity() != 0;
+    // Reference pixels trace without Surface NRC. The SDK reserves training queries separately.
+    // Each Volume NRC continuation thread can append at most one additional surface query.
+    const nrc_uint2 queryDimensions = reference
+      ? nrc_uint2 { VOLUME_NRC_LEVELS * VOLUME_NRC_BRICKS_X, VOLUME_NRC_BRICKS_Y * VOLUME_NRC_BRICKS_Z }
+      : calculateQueryDimensions(resources, renderDimensions, queryPathsAreCompacted);
 
     const bool reinitializeNrcContext =
-      m_nrcCtx->isDebugBufferRequired() != NrcOptions::s_nrcDebugBufferIsRequired
+      m_recreateContext
+      || m_nrcCtx->isDebugBufferRequired() != NrcOptions::s_nrcDebugBufferIsRequired
       || m_delayedEnableCustomNetworkConfig != NrcCtxOptions::enableCustomNetworkConfig()
       // [REMIX-3810] WAR to fully recreate NRC when resolution changes to avoid occasional corruption
       // when changing resolutions
@@ -619,7 +628,7 @@ namespace dxvk {
       || queryDimensions.y != m_nrcCtxSettings->frameDimensions.y;
 
     if (reinitializeNrcContext) {
-
+      m_recreateContext = false;
       NrcCtxOptions::enableCustomNetworkConfig.setDeferred(m_delayedEnableCustomNetworkConfig);
 
       NrcContext::Configuration nrcContextCfg;
@@ -766,14 +775,15 @@ namespace dxvk {
       // In this case queryPathData resolved in gbuffer is needed in indirect pass (i.e. direct lighting is resolved).
       // Note: this is done here since indirect lighting option can change after createDownscaledResource() was called
       // Only query paths use it, so it takes NRC's query dimensions and follows them when they change.
+      const bool needsQueryPathData0 = !reference && !NrcOptions::includeDirectLighting();
       const VkExtent3D queryExtent = VkExtent3D { queryDimensions.x, queryDimensions.y, 1 };
       const bool hasStaleQueryPathData0 = m_queryPathData0.image != nullptr
         && (m_queryPathData0.image->info().extent.width != queryExtent.width
             || m_queryPathData0.image->info().extent.height != queryExtent.height);
 
-      if (!NrcOptions::includeDirectLighting() && (m_queryPathData0.image == nullptr || hasStaleQueryPathData0)) {
+      if (needsQueryPathData0 && (m_queryPathData0.image == nullptr || hasStaleQueryPathData0)) {
         m_queryPathData0 = Resources::createImageResource(ctx, "NRC Query Path Data 0", queryExtent, VK_FORMAT_R32G32_UINT);
-      } else if (NrcOptions::includeDirectLighting() && m_queryPathData0.image != nullptr) {
+      } else if (!needsQueryPathData0 && m_queryPathData0.image != nullptr) {
         m_queryPathData0.reset();
       }
 
@@ -805,6 +815,7 @@ namespace dxvk {
       m_failed.store(true, std::memory_order_relaxed);
       return;
     }
+    m_frameBegun = true;
     m_frameReady.store(true, std::memory_order_relaxed);
 
     // Propagate the cache reset, since the runtime queries this after the onFrameBegin calls
@@ -1304,7 +1315,17 @@ namespace dxvk {
       // Dispatch SDK's query and train
       {
         ScopedGpuProfileZone(&ctx, "NRC SDK: Query and Train");
-        m_trainingLoss = m_nrcCtx->queryAndTrain(ctx, NrcOptions::enableCalculateTrainingLoss());
+        m_trainingLoss = 0.0f;
+        if (!m_nrcCtx->queryAndTrain(ctx, NrcOptions::enableCalculateTrainingLoss() ? &m_trainingLoss : nullptr)) {
+          auto& composite = ctx.getCommonObjects()->metaComposite();
+          if (composite.isTakingOfflineScreenshot()) {
+            composite.failOfflineScreenshot(CompositePass::OfflineScreenshotResult::SurfaceNrcFailed);
+            m_recreateContext = true;
+          } else {
+            m_failed.store(true, std::memory_order_relaxed);
+          }
+          return;
+        }
       }
 
       if (trainVolume) {
@@ -1325,9 +1346,10 @@ namespace dxvk {
   }
 
   void NeuralRadianceCache::onFrameEnd(DxvkContext& ctx) {
-    if (!isFrameReady()) {
+    if (!m_frameBegun) {
       return;
     }
+    m_frameBegun = false;
 
     if (m_resetHistory) {
       NrcOptions::resetHistory.setDeferred(false);

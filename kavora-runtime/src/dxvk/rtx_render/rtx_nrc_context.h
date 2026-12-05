@@ -57,7 +57,7 @@ namespace dxvk {
 
     // Returns true if the call succeeded
     bool onFrameBegin(DxvkContext& ctx, const nrc::ContextSettings& config, const nrc::FrameSettings& frameSettings, bool* hasCacheBeenReset);
-    float queryAndTrain(DxvkContext& ctx, bool calculateTrainingLoss);
+    bool queryAndTrain(DxvkContext& ctx, float* trainingLoss);
     void resolve(DxvkContext& ctx, const Rc<DxvkImageView>& outputImage);
     void endFrame();
 

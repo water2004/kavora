@@ -224,7 +224,7 @@ namespace dxvk {
 
     /** Checks if DLSS is initialized.
     */
-    bool isDLSSInitialized() const { return m_initialized && m_featureDLSS != nullptr; }
+    bool isDLSSInitialized() const { return m_featureDLSS != nullptr; }
 
     /** Evaluate DLSS.
     */
@@ -249,7 +249,6 @@ namespace dxvk {
     NGXDLSSContext& operator=(NGXDLSSContext&&) noexcept = delete;
 
   private:
-    bool m_initialized = false;
     NVSDK_NGX_Handle* m_featureDLSS = nullptr;
     Matrix4 m_worldToViewMatrix;
     Matrix4 m_viewToProjectionMatrix;
@@ -303,11 +302,7 @@ namespace dxvk {
     */
     void releaseNGXFeature() override;
 
-    /** Checks if DLSS is initialized.
-    */
-    bool isRayReconstructionInitialized() const {
-      return m_initialized && m_featureRayReconstruction != nullptr;
-    }
+    bool isRayReconstructionInitialized() const { return m_featureRayReconstruction != nullptr; }
 
     /** Evaluate DLSS-RR
     */
@@ -332,7 +327,6 @@ namespace dxvk {
     NGXRayReconstructionContext& operator=(NGXRayReconstructionContext&&) noexcept = delete;
 
   private:
-    bool m_initialized = false;
     NVSDK_NGX_Handle* m_featureRayReconstruction = nullptr;
     Matrix4 m_worldToViewMatrix;
     Matrix4 m_viewToProjectionMatrix;

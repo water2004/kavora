@@ -135,7 +135,7 @@ namespace dxvk {
     release();
   }
 
-  void DxvkRayReconstruction::dispatch(
+  bool DxvkRayReconstruction::dispatch(
       Rc<RtxContext> ctx,
       DxvkBarrierSet& barriers,
       DispatchResources resources,
@@ -145,7 +145,7 @@ namespace dxvk {
     ctx->setFramePassStage(RtxFramePassStage::DLSSRR);
 
     if (!useRayReconstruction()) {
-      return;
+      return false;
     }
 
     bool dlssAutoExposure = true;
@@ -156,8 +156,9 @@ namespace dxvk {
 
     if (mRecreate) {
       initializeRayReconstruction(ctx);
-      mRecreate = false;
+      mRecreate = !m_rayReconstructionContext || !m_rayReconstructionContext->isRayReconstructionInitialized();
     }
+    if (mRecreate) return false;
 
     SceneManager& sceneManager = device()->getCommon()->getSceneManager();
     DebugView& debugView = ctx->getDevice()->getCommon()->metaDebugView();
@@ -259,6 +260,7 @@ namespace dxvk {
       ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
     }
 
+    bool reconstructed;
     {
       // The DLSS y coordinate is pointing down
       float jitterOffset[2];
@@ -352,7 +354,7 @@ namespace dxvk {
 
       {
         ScopedGpuProfileZone(ctx, "RR NGX Evaluate");
-        m_rayReconstructionContext->evaluateRayReconstruction(ctx, buffers, settings);
+        reconstructed = m_rayReconstructionContext->evaluateRayReconstruction(ctx, buffers, settings);
       }
 
       for (const auto& output : pOutputs) {
@@ -371,6 +373,7 @@ namespace dxvk {
       }
       barriers.recordCommands(ctx->getCommandList());
     }
+    return reconstructed;
   }
 
   void DxvkRayReconstruction::showRayReconstructionImguiSettings(bool showAdvancedSettings) {
@@ -467,7 +470,6 @@ namespace dxvk {
         break;
       }
 
-      auto optimalSettings = m_rayReconstructionContext->queryOptimalSettings(mInputSize, perfQuality);
 
       m_rayReconstructionContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssdModel, perfQuality);
     }

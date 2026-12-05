@@ -402,18 +402,17 @@ namespace dxvk {
     }
   }
 
-  float NrcContext::queryAndTrain(
+  bool NrcContext::queryAndTrain(
     DxvkContext& ctx,
-    bool calculateTrainingLoss) {
+    float* trainingLoss) {
     VkCommandBuffer cmdBuffer = ctx.getCommandList()->getCmdBuffer(dxvk::DxvkCmdBuffer::ExecBuffer);
-   
-    float trainingLoss = 0.0f;
-    nrc::Status status = m_nrcContext->QueryAndTrain(cmdBuffer, (calculateTrainingLoss ? &trainingLoss : nullptr));
+    const nrc::Status status = m_nrcContext->QueryAndTrain(cmdBuffer, trainingLoss);
     if (status != nrc::Status::OK) {
-      ONCE(Logger::err(str::format("[RTX Neural Radiance Cache] QueryAndTrain call failed. Reason: ", getNrcStatusErrorMessage(status))));
+      Logger::err(str::format("[RTX Neural Radiance Cache] QueryAndTrain call failed. Reason: ", getNrcStatusErrorMessage(status)));
+      return false;
     }
 
-    return trainingLoss;
+    return true;
   }
 
   void NrcContext::resolve(

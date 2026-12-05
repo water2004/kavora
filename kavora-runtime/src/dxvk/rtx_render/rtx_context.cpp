@@ -315,7 +315,14 @@ namespace dxvk {
       ", upscaler=", int(RtxOptions::upscalerType()), ", DLSS quality=", uint32_t(RtxOptions::qualityDLSS())));
 
     // Resize the RT screen dependent buffers (if needed)
-    getResourceManager().onResize(this, downscaleExtent, upscaleExtent);
+    try {
+      getResourceManager().onResize(this, downscaleExtent, upscaleExtent);
+    } catch (const DxvkMemoryAllocationError&) {
+      if (!failOfflineScreenshotAllocation()) {
+        throw;
+      }
+      return;
+    }
 
     uint32_t renderSize[] = { downscaleExtent.width, downscaleExtent.height };
     uint32_t displaySize[] = { upscaleExtent.width, upscaleExtent.height };
@@ -385,6 +392,9 @@ namespace dxvk {
       Logger::debug("Raytracing output resources were not available to use this frame, so we must re-create inline.");
 
       resetScreenResolution(upscaledExtent);
+      if (m_common->metaComposite().offlineScreenshotFailed()) {
+        return {};
+      }
       m_resetHistory = true;
     }
 
@@ -433,11 +443,23 @@ namespace dxvk {
     return downscaledExtent;
   }
 
+  bool RtxContext::failOfflineScreenshotAllocation() {
+    auto& composite = m_common->metaComposite();
+    if (!composite.isTakingOfflineScreenshot()) {
+      return false;
+    }
+    Logger::err("Offline screenshot: could not allocate render resources.");
+    composite.failOfflineScreenshot(CompositePass::OfflineScreenshotResult::AllocationFailed);
+    getResourceManager().invalidateRaytracingOutput();
+    m_resetHistory = true;
+    return true;
+  }
+
   void RtxContext::onInjectRtxFrameEnd(bool rayTracedThisFrame) {
+    m_common->metaNeuralRadianceCache().onFrameEnd(*this);
     if (rayTracedThisFrame) {
       Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
 
-      m_common->metaNeuralRadianceCache().onFrameEnd(*this);
       rtOutput.onFrameEnd();
     }
 
@@ -614,7 +636,7 @@ namespace dxvk {
     // Note: Only engage ray tracing when it is enabled, the camera is valid and when no shaders are currently being compiled asynchronously (as
     // trying to render before shaders are done compiling will cause Remix to block). NGX capabilities are ready
     // here because a renderable scene waits for initialization above.
-    if (isRaytracingEnabled && isCameraValid && !asyncShaderCompilationActive) {
+    if (isRaytracingEnabled && isCameraValid && !asyncShaderCompilationActive && !common->metaComposite().offlineScreenshotFailed()) {
       if (targetImage == nullptr) {
         targetImage = m_state.om.renderTargets.color[0].view->image();  
       }
@@ -671,8 +693,13 @@ namespace dxvk {
       // If we really don't have any RT to do, just bail early (could be UI/menus rendering)
       if (getSceneManager().getSurfaceBuffer() != nullptr) {
 
-        RtxFramePipeline::record(*this, targetImage, { captureScreenImage, captureDebugImage });
-        raytracedThisFrame = true;
+        try {
+          raytracedThisFrame = RtxFramePipeline::record(*this, targetImage, { captureScreenImage, captureDebugImage });
+        } catch (const DxvkMemoryAllocationError&) {
+          if (!failOfflineScreenshotAllocation()) {
+            throw;
+          }
+        }
       }
 
       m_framesWithoutValidScene = 0;
@@ -687,8 +714,10 @@ namespace dxvk {
       } else if (!isCameraValid) {
         capturer.reportPendingCaptureBlocked("no valid camera is detected");
       } else {
-        capturer.reportPendingCaptureBlocked("shaders are still compiling");
-        m_resetHistory = true;
+        if (asyncShaderCompilationActive) {
+          capturer.reportPendingCaptureBlocked("shaders are still compiling");
+          m_resetHistory = true;
+        }
       }
 
       if (!isRaytracingEnabled || !isCameraValid) {

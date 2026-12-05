@@ -115,6 +115,29 @@ namespace dxvk {
 
   __forceinline void RtxFramePipeline::recordUpscaling(RtxContext& ctx, const FrameResources& rtOutput, RtxFrameCapture) {
     using Mode = RtxContext::InternalUpscaler;
+    auto& composite = ctx.m_common->metaComposite();
+    if (composite.isTakingOfflineScreenshot()) {
+      const bool reconstruct = composite.needsOfflineScreenshotReconstruction();
+      bool rendered = false;
+      if (reconstruct && (ctx.m_currentUpscaler == Mode::DLSS || ctx.m_currentUpscaler == Mode::DLSS_RR)) {
+        ctx.m_common->memoryManager().freeUnusedChunks();
+        prepareReconstructionExposure(ctx, rtOutput);
+        rendered = ctx.m_currentUpscaler == Mode::DLSS_RR
+          ? dispatchRayReconstruction(ctx, rtOutput)
+          : dispatchDLSS(ctx, rtOutput);
+      }
+      if (!rendered) copySceneImage(ctx, rtOutput);
+      if (reconstruct && rendered) {
+        const auto extent = rtOutput.m_finalOutputExtent;
+        Logger::info(str::format("Offline screenshot: reconstructed the accumulated image at ", extent.width, "x", extent.height,
+          " with ", ctx.m_currentUpscaler == Mode::DLSS_RR ? "DLSS Ray Reconstruction" : "DLSS Super Resolution"));
+      } else if (reconstruct) {
+        Logger::warn("Offline screenshot: DLSS unavailable for the accumulated image.");
+      }
+      composite.publishOfflineScreenshotProgress(rendered);
+      return;
+    }
+
     using DLSS = frame::Schedule<prepareReconstructionExposure, dispatchDLSS>;
     using RayReconstruction = frame::Schedule<prepareReconstructionExposure, dispatchRayReconstruction>;
     static_assert(DLSS::orders<prepareReconstructionExposure, dispatchDLSS>);
@@ -136,6 +159,12 @@ namespace dxvk {
   }
 
   __forceinline void RtxFramePipeline::copySceneImage(RtxContext& ctx, const FrameResources& rtOutput) {
+    if (rtOutput.m_compositeOutputExtent != rtOutput.m_finalOutputExtent) {
+      ctx.blitImageHelper(&ctx, rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
+        rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image, VK_FILTER_LINEAR);
+      return;
+    }
+
     ctx.copyImage(
       rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image,
       { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
@@ -189,15 +218,16 @@ namespace dxvk {
     }
   }
 
-  void RtxFramePipeline::dispatchDLSS(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {
+  bool RtxFramePipeline::dispatchDLSS(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {
     DxvkDLSS& dlss = ctx.m_common->metaDLSS();
-    dlss.dispatch(&ctx, ctx.m_execBarriers, DxvkDLSS::DLSSDispatchResources(rtOutput), ctx.m_resetHistory);
+    return dlss.dispatch(&ctx, ctx.m_execBarriers, DxvkDLSS::DLSSDispatchResources(rtOutput),
+      ctx.m_resetHistory || ctx.m_common->metaComposite().isTakingOfflineScreenshot());
   }
 
-  void RtxFramePipeline::dispatchRayReconstruction(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {
+  bool RtxFramePipeline::dispatchRayReconstruction(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {
     DxvkRayReconstruction& rayReconstruction = ctx.m_common->metaRayReconstruction();
     const auto& args = rtOutput.m_raytraceArgs;
-    rayReconstruction.dispatch(&ctx, ctx.m_execBarriers, DxvkRayReconstruction::DispatchResources(rtOutput), {
+    return rayReconstruction.dispatch(&ctx, ctx.m_execBarriers, DxvkRayReconstruction::DispatchResources(rtOutput), {
       .compositeOutputExtent = rtOutput.m_compositeOutputExtent,
       .enableRaytracedRenderTarget = args.enableRaytracedRenderTarget,
       .debugView = args.debugView,
@@ -207,7 +237,7 @@ namespace dxvk {
       .useCameraFogGuide = usesCameraFogGuide(args),
       .sparseRenderingArgs = args.sparseRenderingArgs,
     }, {
-      .resetHistory = ctx.m_resetHistory,
+      .resetHistory = ctx.m_resetHistory || ctx.m_common->metaComposite().isTakingOfflineScreenshot(),
       .frameTimeMilliseconds = GlobalTime::get().deltaTimeMs(),
     });
   }

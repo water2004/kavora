@@ -831,6 +831,8 @@ namespace dxvk
   }
   
   Vector2 RtCamera::calcPixelJitter(uint32_t jitterFrameIdx) const {
+    if (m_context.flags & DisableJitter) return Vector2{ 0, 0 };
+
     // Offline accumulation also uses subpixel samples.
     if (!RtxOptions::isDLSSOrRayReconstructionEnabled() &&
         !RtxOptions::isTAAEnabled() &&

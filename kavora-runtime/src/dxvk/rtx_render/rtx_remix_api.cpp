@@ -48,6 +48,7 @@
 #include "rtx_remix_texture_data.h"
 #include "rtx_remix_api_config.h"
 #include "rtx_ngx_wrapper.h"
+#include "rtx_ray_reconstruction.h"
 #include "rtx_neural_radiance_cache.h"
 
 #include <remix/remix_c.h>
@@ -1671,7 +1672,7 @@ namespace {
       }
       auto* common = device->GetDXVKDevice()->getCommon();
       if (screenshotProgress) {
-        return dxvk::remixapi_config::getResolved(info, std::to_string(common->metaComposite().offlineScreenshotFrames()));
+        return dxvk::remixapi_config::getResolved(info, std::to_string(common->metaComposite().offlineScreenshotProgress()));
       }
       std::string value;
       if (!common->displayOutput().readStatus(info->key, value)) {
@@ -2396,7 +2397,11 @@ namespace {
       replayRetainedSceneInstances(ctx);
     });
     if (sceneExtent) {
-      presenter->setSceneExtent({ sceneExtent->width, sceneExtent->height });
+      try {
+        presenter->setSceneExtent({ sceneExtent->width, sceneExtent->height });
+      } catch (const dxvk::DxvkMemoryAllocationError&) {
+        return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+      }
     }
     if (FAILED(device->Present(nullptr, nullptr, nullptr, nullptr))) {
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;

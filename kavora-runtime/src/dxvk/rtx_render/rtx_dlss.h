@@ -96,7 +96,7 @@ namespace dxvk {
     // Gets the output (the potentially upscaled higher resolution) size to be provided to DLSS.
     void getOutputSize(uint32_t& width, uint32_t& height) const;
 
-    void dispatch(
+    bool dispatch(
       Rc<RtxContext> ctx,
       DxvkBarrierSet& barriers,
       DLSSDispatchResources resources,

@@ -177,6 +177,7 @@ namespace dxvk
       IncrementShakingFrame = 0x1,
       UpdateFreeCamera = 0x2,
       UpdateJitterFrame = 0x4,
+      DisableJitter = 0x8,
       UpdateNormal = IncrementShakingFrame | UpdateFreeCamera | UpdateJitterFrame
     };
 
@@ -209,7 +210,7 @@ namespace dxvk
       float nearPlane;
       float farPlane;
       bool isLHS;
-      uint32_t flags;
+      uint32_t flags = UpdateNormal;
     };
 
     // Note: All camera matricies stored as double precision. While this does not do much for some matricies (which were provided

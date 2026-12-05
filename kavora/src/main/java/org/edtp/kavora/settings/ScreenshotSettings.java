@@ -13,6 +13,7 @@ import net.caffeinemc.mods.sodium.api.config.option.Range;
 import net.caffeinemc.mods.sodium.api.config.structure.ConfigBuilder;
 import net.caffeinemc.mods.sodium.api.config.structure.OptionGroupBuilder;
 import net.caffeinemc.mods.sodium.api.config.structure.OptionPageBuilder;
+import net.caffeinemc.mods.sodium.client.config.ConfigManager;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -24,6 +25,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 
 final class ScreenshotSettings {
     private static final Logger LOGGER = LoggerFactory.getLogger(ScreenshotSettings.class);
@@ -34,6 +36,8 @@ final class ScreenshotSettings {
             FabricLoader.getInstance().getConfigDir().resolve("kavora-screenshot-quality.json"));
     private Resolution resolution = Resolution.CURRENT;
     private int samples = DEFAULT_SAMPLES;
+    private SuperResolution superResolution = SuperResolution.OFF;
+    private boolean rayReconstruction;
     private KavoraSettings quality;
 
     OptionPageBuilder page(ConfigBuilder builder) {
@@ -60,6 +64,32 @@ final class ScreenshotSettings {
         }
     }
 
+    enum SuperResolution {
+        OFF(KavoraSodiumConfig.Dlss.DLAA),
+        QUALITY(KavoraSodiumConfig.Dlss.QUALITY),
+        BALANCED(KavoraSodiumConfig.Dlss.BALANCED),
+        PERFORMANCE(KavoraSodiumConfig.Dlss.PERFORMANCE);
+
+        private final KavoraSodiumConfig.Dlss profile;
+
+        SuperResolution(KavoraSodiumConfig.Dlss profile) {
+            this.profile = profile;
+        }
+
+        String id() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+
+        Component label() {
+            return this == OFF ? text("super_resolution.off") : Component.translatable("kavora.video.dlss." + id());
+        }
+
+        static SuperResolution fromId(String id) {
+            for (SuperResolution mode : values()) if (mode.id().equals(id)) return mode;
+            return OFF;
+        }
+    }
+
     private OptionGroupBuilder options(ConfigBuilder builder) {
         StorageEventHandler storage = this::save;
         return builder.createOptionGroup()
@@ -74,6 +104,16 @@ final class ScreenshotSettings {
                         .setValueFormatter(value -> Component.literal(Integer.toString(value)))
                         .setBinding(value -> samples = value, () -> samples)
                         .setStorageHandler(storage))
+                .addOption(builder.createEnumOption(id("super_resolution"), SuperResolution.class)
+                        .setName(text("super_resolution")).setTooltip(text("super_resolution.tip"))
+                        .setDefaultValue(SuperResolution.OFF).setElementNameProvider(SuperResolution::label)
+                        .setBinding(value -> superResolution = value, () -> superResolution)
+                        .setStorageHandler(storage))
+                .addOption(builder.createBooleanOption(id("ray_reconstruction"))
+                        .setName(text("ray_reconstruction")).setTooltip(text("ray_reconstruction.tip"))
+                        .setDefaultValue(false)
+                        .setBinding(value -> rayReconstruction = value, () -> rayReconstruction)
+                        .setStorageHandler(storage))
                 .addOption(builder.createExternalButtonOption(id("quality"))
                         .setName(text("quality")).setTooltip(text("quality.tip"))
                         .setScreenConsumer(parent -> {
@@ -84,11 +124,7 @@ final class ScreenshotSettings {
                         .setEnabledProvider(state -> KavoraMod.getRtxSettings() != null, ConfigState.UPDATE_ON_REBUILD))
                 .addOption(builder.createExternalButtonOption(id("capture"))
                         .setName(text("capture")).setTooltip(text("capture.tip"))
-                        .setScreenConsumer(parent -> {
-                            if (KavoraMod.renderer != null) {
-                                KavoraMod.renderer.takeOfflineScreenshot(resolution.height, samples, quality());
-                            }
-                        })
+                        .setScreenConsumer(parent -> capture())
                         .setEnabledProvider(state -> KavoraMod.getRtxSettings() != null
                                 && KavoraMod.renderer != null && KavoraMod.renderer.canTakeOfflineScreenshot(),
                                 ConfigState.UPDATE_ON_REBUILD))
@@ -99,6 +135,19 @@ final class ScreenshotSettings {
                         })
                         .setEnabledProvider(state -> KavoraMod.renderer != null && KavoraMod.renderer.canCancelOfflineScreenshot(),
                                 ConfigState.UPDATE_ON_REBUILD));
+    }
+
+    private void capture() {
+        var renderer = KavoraMod.renderer;
+        if (renderer == null || !renderer.canTakeOfflineScreenshot()) return;
+
+        // The screenshot button leaves the menu without applying other video settings.
+        var options = ConfigManager.CONFIG;
+        options.applyOption(id("resolution"));
+        options.applyOption(id("samples"));
+        options.applyOption(id("super_resolution"));
+        options.applyOption(id("ray_reconstruction"));
+        renderer.takeOfflineScreenshot(resolution.height, samples, superResolution.profile.value, rayReconstruction, quality());
     }
 
     private static boolean validSamples(int samples) {
@@ -119,6 +168,8 @@ final class ScreenshotSettings {
         try (var reader = Files.newBufferedReader(config)) {
             var values = JsonParser.parseReader(reader).getAsJsonObject();
             if (values.has("height")) resolution = Resolution.fromHeight(values.get("height").getAsInt());
+            if (values.has("superResolution")) superResolution = SuperResolution.fromId(values.get("superResolution").getAsString());
+            rayReconstruction = values.has("rayReconstruction") && values.get("rayReconstruction").getAsBoolean();
             if (values.has("samples")) {
                 int value = values.get("samples").getAsInt();
                 if (validSamples(value)) samples = value;
@@ -132,6 +183,8 @@ final class ScreenshotSettings {
         var values = new JsonObject();
         values.addProperty("height", resolution.height);
         values.addProperty("samples", samples);
+        values.addProperty("superResolution", superResolution.id());
+        values.addProperty("rayReconstruction", rayReconstruction);
         var temporary = config.resolveSibling(config.getFileName() + ".tmp");
         try {
             Files.createDirectories(config.getParent());

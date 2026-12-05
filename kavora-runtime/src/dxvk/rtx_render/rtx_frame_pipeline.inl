@@ -36,8 +36,11 @@
 #include "rtx/utility/gpu_printing.h"
 
 namespace dxvk {
-  __forceinline void RtxFramePipeline::record(RtxContext& ctx, const Rc<DxvkImage>& targetImage, RtxFrameCapture capture) {
+  __forceinline bool RtxFramePipeline::record(RtxContext& ctx, const Rc<DxvkImage>& targetImage, RtxFrameCapture capture) {
     VkExtent3D downscaledExtent = ctx.onInjectRtxFrameBegin(targetImage->info().extent);
+    if (downscaledExtent.width == 0) {
+      return false;
+    }
 
     Resources::RaytracingOutput& rtOutput = ctx.getResourceManager().getRaytracingOutput();
 
@@ -100,6 +103,7 @@ namespace dxvk {
     if (capture.screenImage) {
       ctx.getSceneManager().logStatistics();
     }
+    return true;
   }
 
   __forceinline void RtxFramePipeline::prepareWater(RtxContext& ctx, FrameResources&, const Preparation& preparation) {

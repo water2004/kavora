@@ -256,11 +256,35 @@ namespace dxvk {
     return RtxOptions::useDenoiserReferenceMode();
   }
 
-  void CompositePass::setOfflineScreenshotActive(bool active) {
-    if (active || m_offlineScreenshotActive)
-      m_accumulation.resetNumAccumulatedFrames();
-    m_offlineScreenshotActive = active;
-    m_offlineScreenshotFrames.store(0, std::memory_order_relaxed);
+  void CompositePass::setOfflineScreenshot(uint32_t targetFrames, bool reconstruct) {
+    m_accumulation.resetNumAccumulatedFrames();
+    m_offlineScreenshotTargetFrames = targetFrames;
+    m_reconstructOfflineScreenshot = reconstruct;
+    m_offlineScreenshotProgress.store(0, std::memory_order_relaxed);
+  }
+
+  bool CompositePass::needsCenteredScreenshotGuides() const {
+    return m_reconstructOfflineScreenshot && m_accumulation.accumulatedFrames() + 1 == m_offlineScreenshotTargetFrames;
+  }
+
+  bool CompositePass::needsOfflineScreenshotReconstruction() const {
+    const int32_t progress = offlineScreenshotProgress();
+    return m_reconstructOfflineScreenshot && m_accumulation.accumulatedFrames() == m_offlineScreenshotTargetFrames &&
+      progress >= 0 && uint32_t(progress) < m_offlineScreenshotTargetFrames;
+  }
+
+  void CompositePass::publishOfflineScreenshotProgress(bool reconstructed) {
+    if (offlineScreenshotProgress() < 0) {
+      return;
+    }
+    const uint32_t frames = m_accumulation.accumulatedFrames();
+    const bool accumulationOnly = m_reconstructOfflineScreenshot && frames == m_offlineScreenshotTargetFrames && !reconstructed;
+    const int32_t result = accumulationOnly ? static_cast<int32_t>(OfflineScreenshotResult::AccumulationOnly) : int32_t(frames);
+    m_offlineScreenshotProgress.store(result, std::memory_order_relaxed);
+  }
+
+  void CompositePass::failOfflineScreenshot(OfflineScreenshotResult result) {
+    m_offlineScreenshotProgress.store(static_cast<int32_t>(result), std::memory_order_relaxed);
   }
 
   void CompositePass::onFrameBegin(
@@ -498,7 +522,5 @@ namespace dxvk {
 
     // End frame from Composite Pass's perspective
     m_accumulation.onFrameEnd();
-    if (m_offlineScreenshotActive)
-      m_offlineScreenshotFrames.store(m_accumulation.accumulatedFrames(), std::memory_order_relaxed);
   }
 } // namespace dxvk

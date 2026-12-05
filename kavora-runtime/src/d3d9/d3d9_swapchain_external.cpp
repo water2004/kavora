@@ -82,10 +82,27 @@ namespace dxvk {
 
     // The external backbuffer is the RTX scene target. Window WSI is sized in presentClientFrame.
     D3D9DeviceLock lock = m_parent->LockDevice();
+    const VkExtent2D previousExtent = { m_presentParams.BackBufferWidth, m_presentParams.BackBufferHeight };
+    auto previousBuffers = std::exchange(m_backBuffers, {});
     m_presentParams.BackBufferWidth = extent.width;
     m_presentParams.BackBufferHeight = extent.height;
-    CreateBackBuffers(m_presentParams.BackBufferCount);
+    try {
+      CreateBackBuffers(m_presentParams.BackBufferCount);
+    } catch (const DxvkMemoryAllocationError&) {
+      for (auto& buffer : m_backBuffers) {
+        if (buffer.ptr()) {
+          buffer->ClearContainer();
+        }
+      }
+      m_backBuffers = std::move(previousBuffers);
+      m_presentParams.BackBufferWidth = previousExtent.width;
+      m_presentParams.BackBufferHeight = previousExtent.height;
+      throw;
+    }
     m_parent->SetRenderTarget(0, m_backBuffers[0].ptr());
+    for (auto& buffer : previousBuffers) {
+      buffer->ClearContainer();
+    }
   }
 
   void D3D9SwapchainExternal::prepareInteropImages(const Rc<DxvkImage>& color, const Rc<DxvkImage>& depth) {

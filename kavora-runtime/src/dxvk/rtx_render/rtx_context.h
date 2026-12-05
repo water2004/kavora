@@ -201,6 +201,7 @@ namespace dxvk {
 
     VkExtent3D onInjectRtxFrameBegin(const VkExtent3D& upscaleExtent);
     void onInjectRtxFrameEnd(bool raytracedThisFrame);
+    bool failOfflineScreenshotAllocation();
 
     void dispatchObjectPicking(Resources::RaytracingOutput& rtOutput, const VkExtent3D& srcExtent, const VkExtent3D& targetExtent);
     void updateMetrics(const float gpuIdleTimeMilliseconds, const bool raytracedThisFrame);

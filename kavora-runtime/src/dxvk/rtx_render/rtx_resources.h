@@ -504,6 +504,11 @@ namespace dxvk
     // Message function called when target or downscaled resolution is changed
     void onResize(Rc<DxvkContext> ctx, const VkExtent3D& downscaledExtents, const VkExtent3D& upscaledExtents);
 
+    void invalidateRaytracingOutput() {
+      m_downscaledExtent = {};
+      m_targetExtent = {};
+    }
+
     bool validateRaytracingOutput(const VkExtent3D& downscaledExtent, const VkExtent3D& targetExtent) const;
 
     Resources::RaytracingOutput& getRaytracingOutput() { return m_raytracingOutput; }
