@@ -203,14 +203,11 @@ void integrateIndirectPath(
     // Re-load geometry flags from the resource so that they're not carried around as live state during a ray path integration
     geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
 
-    vec4 indirectOutData = vec4(pathState.radiance, pathState.firstBounceHitDistance);
-
-    // Sanitize only primary indirect signal
-    // Secondary indirect signal is sanitized in demodulate pass after radiance contribution from the direct lighting is added
-    if (geometryFlags.primarySelectedIntegrationSurface)
-    {
-      indirectOutData = sanitizeRadianceHitDistance(indirectOutData.xyz, indirectOutData.w);
-    }
+    // The secondary luminance filter runs on combined direct and indirect light.
+    // Its unfiltered input still has to fit into the half-precision image.
+    const vec4 indirectOutData = geometryFlags.primarySelectedIntegrationSurface
+      ? sanitizeRadianceHitDistance(pathState.radiance, pathState.firstBounceHitDistance)
+      : packHalfRadianceHitDistance(pathState.radiance, pathState.firstBounceHitDistance);
 
     // Store the integrated ray path radiance and hit distance
     indirectPathTextures.IndirectRadianceHitDistance[compactedCoordinate] = indirectOutData;

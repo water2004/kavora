@@ -1286,7 +1286,9 @@ namespace dxvk {
   }
 
   bool DebugView::shouldRunDispatchPostCompositePass() const {
-    return replaceCompositeOutput() || (debugViewIdx() == DEBUG_VIEW_DISABLED && RtxOptions::useDenoiserReferenceMode());
+    // NV-DXVK start: Composite owns reference accumulation.
+    return replaceCompositeOutput();
+    // NV-DXVK end
   }
 
   Rc<DxvkShader> DebugView::getDebugViewShader() const {
@@ -1598,10 +1600,6 @@ namespace dxvk {
 
     DebugViewArgs&& debugViewArgs = getCommonDebugViewArgs(*ctx.ptr(), frame, common);
 
-    if (RtxOptions::useDenoiserReferenceMode() && debugViewArgs.debugViewIdx == DEBUG_VIEW_DISABLED) {
-      debugViewArgs.debugViewIdx = DEBUG_VIEW_COMPOSITE_OUTPUT;
-    }
-
     Rc<DxvkBuffer> cb = getDebugViewConstantsBuffer();
     ctx->writeToBuffer(cb, 0, sizeof(DebugViewArgs), &debugViewArgs);
     ctx->getCommandList()->trackResource<DxvkAccess::Read>(cb);
@@ -1739,10 +1737,11 @@ namespace dxvk {
   }
 
   bool DebugView::isEnabled() const {
+    // NV-DXVK start: Composite owns reference accumulation.
     return debugViewIdx() != DEBUG_VIEW_DISABLED || 
       static_cast<CompositeDebugView>(m_composite.compositeViewIdx()) != CompositeDebugView::Disabled ||
-      m_showCachedImage || m_cacheCurrentImage ||
-      RtxOptions::useDenoiserReferenceMode();
+      m_showCachedImage || m_cacheCurrentImage;
+    // NV-DXVK end
   }
 
   void DebugView::maxValueOnChange(DxvkDevice* device) {

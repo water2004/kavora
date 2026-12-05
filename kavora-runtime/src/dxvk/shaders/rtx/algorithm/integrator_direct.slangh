@@ -589,12 +589,13 @@ void integrateDirectPath(
     float4 secondaryCombinedSpecularLobeRadianceHitDistance = sanitizeRadianceHitDistance(specularLobeRadiance, lightHitDistance);
     // The single selected endpoint reserves its indirect lobe's distance for the indirect pass.
     // A paired direct sample has its own measured distance even when its endpoint never spawns an indirect ray.
+    // Change the distance alone so the radiance stays in the buffer's finite range.
     if (!geometryFlags.pairedOpticalDirect)
     {
       if (geometryFlags.firstSampledLobeUsesDiffuseSignal)
-        secondaryCombinedDiffuseLobeRadianceHitDistance = float4(diffuseLobeRadiance, kEmptyPixelHitDistance);
+        secondaryCombinedDiffuseLobeRadianceHitDistance.w = kEmptyPixelHitDistance;
       else
-        secondaryCombinedSpecularLobeRadianceHitDistance = float4(specularLobeRadiance, kEmptyPixelHitDistance);
+        secondaryCombinedSpecularLobeRadianceHitDistance.w = kEmptyPixelHitDistance;
     }
 
     SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] = secondaryCombinedDiffuseLobeRadianceHitDistance;

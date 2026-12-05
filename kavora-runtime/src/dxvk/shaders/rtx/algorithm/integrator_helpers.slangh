@@ -23,6 +23,20 @@
 
 #include "rtx/utility/common.slangh"
 
+// NV-DXVK start: Keep radiance finite across the half-precision lighting buffers.
+vec4 packHalfRadianceHitDistance(vec3 radiance, float hitDistance)
+{
+  if (!isValidValue(radiance))
+  {
+    return vec4(vec3(0.0f), hitDistance);
+  }
+
+  const vec3 magnitude = abs(radiance);
+  const float peak = max(magnitude.x, max(magnitude.y, magnitude.z));
+  return vec4(radiance * (float16Max / max(peak, float16Max)), hitDistance);
+}
+// NV-DXVK end
+
 vec4 sanitizeRadianceHitDistance(
   vec3 radiance, float hitDistance)
 {
@@ -34,7 +48,9 @@ vec4 sanitizeRadianceHitDistance(
   // primary hit information accessible in this function. This is better anyways as otherwise this data would have to act as
   // live state across the shader and either add register pressure or make the payload struct for TraceRay much bigger.
 
-  return vec4(fireflyFilteredRadiance, hitDistance);
+  // NV-DXVK start: Encode the filtered radiance for half-precision storage.
+  return packHalfRadianceHitDistance(fireflyFilteredRadiance, hitDistance);
+  // NV-DXVK end
 }
 
 vec4 sanitizeRadianceHitDistance(vec4 radianceHitDistance)
