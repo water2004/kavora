@@ -12,8 +12,9 @@ layout(binding = VOLUME_NRC_GRADIENTS_BINDING)
 StructuredBuffer<int> Gradients;
 layout(binding = VOLUME_NRC_WEIGHTS_BINDING)
 RWByteAddressBuffer Weights;
+[[vk::push_constant]] ConstantBuffer<VolumeNrcUpdate> Update;
 
-float updateParameter(uint row, uint column, float inverseSamples)
+float updateParameter(uint row, uint column, float inverseSamples, float inferenceBlend)
 {
   const uint index = row * (VOLUME_NRC_WIDTH + 1) + column;
   float4 state = Parameters[index];
@@ -27,12 +28,21 @@ float updateParameter(uint row, uint column, float inverseSamples)
   const float squareMean = state.z / (1.0f - pow(0.99f, state.w));
   state.x = value - 0.005f * mean / (sqrt(squareMean) + 1e-6f);
   Parameters[index] = state;
-  return state.x;
+
+  // Train on the live Adam iterate. Publish its mean so a noisy minibatch
+  // cannot brighten the entire fog field at once. The first update seeds it.
+  const uint address = VOLUME_NRC_TENSOR_BYTES + 4 * index;
+  const float previous = asfloat(Weights.Load(address));
+  const float published = lerp(previous, state.x, max(inferenceBlend, rcp(state.w)));
+  Weights.Store(address, asuint(published));
+  return published;
 }
 
 void publishRows(uint pair)
 {
   const float inverseSamples = rcp(float(max(1, Gradients[VOLUME_NRC_PARAMETER_COUNT])));
+  const float retention = 1.0f - rcp(float(cb.volumeArgs.fogCacheMaxSamples));
+  const float inferenceBlend = 1.0f - pow(retention, Update.elapsedReferenceFrames);
   float2 biases = 0;
   [unroll]
   for (uint lane = 0; lane < 2; lane++)
@@ -44,14 +54,14 @@ void publishRows(uint pair)
       float2 value = 0;
       if (row < VOLUME_NRC_PARAMETER_ROWS)
       {
-        value.x = updateParameter(row, column, inverseSamples);
-        value.y = updateParameter(row, column + 1, inverseSamples);
+        value.x = updateParameter(row, column, inverseSamples, inferenceBlend);
+        value.y = updateParameter(row, column + 1, inverseSamples, inferenceBlend);
       }
       Weights.Store(row * VOLUME_NRC_TENSOR_ROW_BYTES + 2 * column, packHalf2x16(value));
     }
     if (row < VOLUME_NRC_PARAMETER_ROWS)
     {
-      biases[lane] = updateParameter(row, VOLUME_NRC_WIDTH, inverseSamples);
+      biases[lane] = updateParameter(row, VOLUME_NRC_WIDTH, inverseSamples, inferenceBlend);
     }
   }
   Weights.Store(VOLUME_NRC_BIAS_OFFSET + 4 * pair, packHalf2x16(biases));

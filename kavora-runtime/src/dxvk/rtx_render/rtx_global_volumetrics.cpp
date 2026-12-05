@@ -25,6 +25,7 @@
 #include "rtx_global_volumetrics.h"
 #include "rtx/pass/cloud_noise.h"
 #include "rtx_animation_time.h"
+#include "../../util/util_global_time.h"
 #include "dxvk_device.h"
 #include "rtx_render/rtx_shader_manager.h"
 #include "rtx_composite.h"
@@ -230,6 +231,7 @@ namespace dxvk {
 
     class VolumeNrcApplyShader : public ManagedShader {
       SHADER_SOURCE(VolumeNrcApplyShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_nrc_apply)
+      PUSH_CONSTANTS(VolumeNrcUpdate)
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
         RW_STRUCTURED_BUFFER(VOLUME_NRC_FEATURES_BINDING)
@@ -956,7 +958,7 @@ namespace dxvk {
       m_volumeNrcGradients = createBuffer(VOLUME_NRC_GRADIENT_COUNT * sizeof(int32_t), "Volume NRC batch gradients");
       m_volumeNrcObservations = createBuffer(VOLUME_NRC_FEATURE_COUNT * VOLUME_NRC_OBSERVATION_WORDS * sizeof(uint32_t),
         "Volume NRC path observations");
-      m_volumeNrcWeights = createBuffer(VOLUME_NRC_TENSOR_BYTES, "Volume NRC shared inference weights");
+      m_volumeNrcWeights = createBuffer(VOLUME_NRC_WEIGHT_BUFFER_BYTES, "Volume NRC shared inference weights");
     }
     if (initialize || m_volumeNrcReset) {
       for (const auto& buffer : { m_volumeNrcSkyStats, m_volumeNrcFeatures, m_volumeNrcParameters, m_volumeNrcWeights }) {
@@ -1017,6 +1019,10 @@ namespace dxvk {
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcTrainShader::getShader());
     ctx->dispatch(VOLUME_NRC_FEATURE_COUNT / 64, 1, 1);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcApplyShader::getShader());
+    // Count at least one independent minibatch per update, including while paused.
+    // Use the renderer's frame delta to bound response time below the 60 Hz reference.
+    const VolumeNrcUpdate update = { std::max(1.0f, 60.0f * GlobalTime::get().deltaTime()) };
+    ctx->pushConstants(0, sizeof(update), &update);
     ctx->dispatch(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS / 8, VOLUME_NRC_BRICKS_Y / 4, VOLUME_NRC_BRICKS_Z / 2);
   }
 
