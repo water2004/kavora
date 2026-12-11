@@ -13,43 +13,8 @@ import "rtx/concept/surface_material/opaque_bsdf.slang";
 import "rtx/concept/surface_material/optical_direct_material.slang";
 import "rtx/utility/quaternion.slang";
 
-import "rtx/utility/atlas_coordinates.slang";
-
-// Atlas channels are shared by flat and detailed sprites. Check the local
-// texture footprint at base resolution so an averaged normal cannot hide relief.
-[noinline]
-bool flatOpticalAtlasFootprint(SurfaceInteraction hit, uint16_t textureIndex, bool height)
-{
-  const float4 bounds = hit.textureCoordinateBounds;
-  if (!all(isfinite(bounds)) || !all(bounds.zw > bounds.xy))
-  {
-    return false;
-  }
-  uint width, rows;
-  textures[nonuniformEXT(uint(textureIndex))].GetDimensions(width, rows);
-  const float2 size = float2(width, rows);
-  const AtlasSampleRegion tile = atlasSampleRegionCreate(bounds, size, 0.0f, true);
-  const float2 extent = max(0.5f * (abs(hit.textureGradientX) + abs(hit.textureGradientY)), rcp(size));
-  if (!all(isfinite(extent)))
-  {
-    return false;
-  }
-  [loop]
-  for (uint i = 0u; i < 5u; ++i)
-  {
-    const float2 signOffset = i == 0u ? float2(0) :
-      float2((i - 1u) & 1u, (i - 1u) >> 1u) * 2.0f - 1.0f;
-    const int2 texel = int2(tile.wrap(hit.textureCoordinates + signOffset * extent) * size);
-    const float2 value = textures[nonuniformEXT(uint(textureIndex))].Load(int3(texel, 0)).xy;
-    // Unsigned octahedral zero is quantized to 127 or 128 in an 8-bit normal.
-    if (height ? value.x != 1.0f : any(abs(value * 2.0f - 1.0f) > 1.001f / 255.0f))
-    {
-      return false;
-    }
-  }
-  return true;
-}
-
+// Atlas channels are shared by flat and detailed sprites. Use the effective
+// shading normal already filtered across the hit's texture footprint.
 bool supportsVirtualOpticalSurface(Surface surface, SurfaceInteraction hit,
   PolymorphicSurfaceMaterialInteraction material)
 {
@@ -63,33 +28,26 @@ bool supportsVirtualOpticalSurface(Surface surface, SurfaceInteraction hit,
     return false;
   }
 
-  uint16_t normalTextureIndex = BINDING_INDEX_INVALID;
+  // A dedicated normal map can vary across the surface even at a neutral
+  // sample. An atlas binding alone says nothing about the current sprite.
+  const bool atlas = all(hit.textureCoordinateBounds.zw > hit.textureCoordinateBounds.xy);
+
   if (material.type == surfaceMaterialTypeTranslucent)
   {
     const TranslucentSurfaceMaterial source = translucentSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex]);
     const TranslucentSurfaceMaterialInteraction bsdf = translucentSurfaceMaterialInteractionCreate(material);
-    if (material.isAnimatedWater || bsdf.diffuseOpacity > 0.0f)
-    {
-      return false;
-    }
-    normalTextureIndex = source.normalTextureIndex;
+    return !material.isAnimatedWater && bsdf.diffuseOpacity == 0.0f &&
+      (source.normalTextureIndex == BINDING_INDEX_INVALID || atlas);
   }
-  else if (material.type == surfaceMaterialTypeOpaque)
+  if (material.type == surfaceMaterialTypeOpaque)
   {
     const OpaqueSurfaceMaterial source = opaqueSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex]);
     const OpaqueSurfaceMaterialInteraction bsdf = opaqueSurfaceMaterialInteractionCreate(material);
-    if (bsdf.opacity < 1.0f || any(bsdf.anisotropicRoughness >= kMaxDiracReflectionRoughness))
-    {
-      return false;
-    }
-    if (cb.pomMode != DisplacementMode::Off && source.hasValidDisplacement() &&
-        (source.displaceOut != 0.0f || !flatOpticalAtlasFootprint(hit, source.heightTextureIndex, true)))
-    {
-      return false;
-    }
-    normalTextureIndex = source.normalTextureIndex;
+    return bsdf.opacity >= 1.0f && all(bsdf.anisotropicRoughness < kMaxDiracReflectionRoughness) &&
+      (cb.pomMode == DisplacementMode::Off || !source.hasValidDisplacement()) &&
+      (source.normalTextureIndex == BINDING_INDEX_INVALID || atlas);
   }
-  return normalTextureIndex == BINDING_INDEX_INVALID || flatOpticalAtlasFootprint(hit, normalTextureIndex, false);
+  return true;
 }
 
 // Allocate the indirect sample using tempered, positive transport weights.
