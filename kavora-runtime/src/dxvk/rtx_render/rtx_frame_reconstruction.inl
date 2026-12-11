@@ -191,6 +191,9 @@ namespace dxvk {
         const bool optical = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
         if (optical) {
           ctx.takeScreenshot("rrOpticalGuide", rtOutput.m_opticalInterfaceData.image);
+          if (rtOutput.m_raytraceArgs.nrcArgs.opticalQueryLimit != 0 && rtOutput.m_opticalDirectMaterial.isValid()) {
+            ctx.takeScreenshot("rrOpticalNrc", rtOutput.m_opticalDirectMaterial.image);
+          }
           if (env::getEnvVar("KAVORA_OPTICAL_HISTORY_CAPTURE") == "1") {
             const auto frame = ctx.m_device->getCurrentFrameId();
             if (const auto water = ctx.m_common->metaPathtracerGbuffer().waterOpticsCapture(frame)) {

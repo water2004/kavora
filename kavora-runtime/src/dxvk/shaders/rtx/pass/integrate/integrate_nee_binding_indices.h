@@ -61,6 +61,7 @@ struct VisualizeNeeArgs
 #define INTEGRATE_NEE_BINDING_ACTIVE_PIXEL_COORDS_INPUT                                 64
 #define INTEGRATE_NEE_BINDING_ACTIVE_PIXEL_COUNT_INPUT                                  65
 #define INTEGRATE_NEE_BINDING_NRC_TRAINING_QUERY_RESERVOIR_INPUT                        66
+#define INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_DATA                                     67
 
 // Inputs/Outputs
 

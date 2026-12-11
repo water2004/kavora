@@ -33,6 +33,7 @@
 #include "rtx_global_volumetrics.h"
 #include "rtx_options.h"
 #include "rtx_sparse_rendering.h"
+#include "rtx_neural_radiance_cache.h"
 #include "rtx_opacity_micromap_manager.h"
 
 namespace dxvk {
@@ -54,7 +55,11 @@ namespace dxvk {
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_INTEGRATION_SURFACE_PDF_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA0_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA1_INPUT)
-        TEXTURE2D(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT)
+        RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_OPTICAL_RECEIVER_DATA)
+        RW_STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_NRC_QUERY_PARAMS)
+        RW_STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_NRC_COUNTERS)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_NRC_TRAINING_QUERY_RESERVOIR)
+        STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_PRIMITIVE_ID_PREFIX_SUM)
         STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_TEXTURE_COORD_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_SURFACE_INDEX_INPUT)
@@ -152,7 +157,15 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_SHADOW_TERMINATOR_FIX_INPUT, resources.get<&RaytracingFrame::getCurrentSharedTerminatorFix>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA0_INPUT, resources.get<&RaytracingFrame::m_sharedMaterialData0>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA1_INPUT, resources.get<&RaytracingFrame::m_sharedMaterialData1>().view, nullptr);
-    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT, resources.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_OPTICAL_RECEIVER_DATA, resources.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
+    auto& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
+    ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_NRC_QUERY_PARAMS,
+      nrc.getBufferSlice(*ctx, NeuralRadianceCache::ResourceType::QueryRadianceParams));
+    ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_NRC_COUNTERS,
+      nrc.getBufferSlice(*ctx, NeuralRadianceCache::ResourceType::Counters));
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_NRC_TRAINING_QUERY_RESERVOIR, nrc.getTrainingQueryReservoir().view, nullptr);
+    Rc<DxvkBuffer> primitiveIDPrefixSumBuffer = ctx->getSceneManager().getCurrentFramePrimitiveIDPrefixSumBuffer();
+    ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_PRIMITIVE_ID_PREFIX_SUM, optionalBufferSlice(primitiveIDPrefixSumBuffer));
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT, optionalBufferSlice(resources.get<&RaytracingFrame::m_opticalDirectCoordinates>()));
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_TEXTURE_COORD_INPUT, resources.get<&RaytracingFrame::m_sharedTextureCoord>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_SURFACE_INDEX_INPUT, resources.get<&RaytracingFrame::m_sharedSurfaceIndex>().view(Resources::AccessType::Read), nullptr);

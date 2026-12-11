@@ -36,6 +36,7 @@ struct CompositeArgs;
 namespace dxvk {
   using CompositeResources = FrameResourceView<
     &RaytracingFrame::m_raytraceArgs, &RaytracingFrame::m_sharedFlags,
+    &RaytracingFrame::m_opticalDirectMaterial,
     &RaytracingFrame::m_sharedRadianceRG, &RaytracingFrame::m_sharedRadianceB,
     &RaytracingFrame::m_primaryAttenuation, &RaytracingFrame::m_primarySpecularAlbedo,
     &RaytracingFrame::m_primaryLinearViewZ, &RaytracingFrame::m_primaryVirtualWorldShadingNormalPerceptualRoughness,

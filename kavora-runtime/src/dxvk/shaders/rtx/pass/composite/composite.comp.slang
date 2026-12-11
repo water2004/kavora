@@ -24,6 +24,7 @@ import "rtx/pass/cloud_parameters.slang";
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/cloud_sky.slang";
 #include "rtx/pass/composite/composite_bindings.slangh"
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
 
 #include "rtx/pass/composite/composite_args.h"
 #include "rtx/pass/composite/composite.slangh"
@@ -294,6 +295,23 @@ void loadInputRadiance(
 {
   // Shared radiance (emissive + pre-attenuated layers) is addressed by pixel in every mode.
   sharedRadiance = vec3(SharedRadianceRG[pixelCoordinate].xy, SharedRadianceB[pixelCoordinate]);
+
+  if (pixelIsActive && cb.resolveOpticalNrc && geometryFlags.pairedOpticalDirect)
+  {
+    const uint4 receiverRadiance = OpticalReceiverData[compactedCoordinate];
+    if (receiverRadiance.w == kOpticalNrcResolved || receiverRadiance.w == kOpticalNrcResolvedIndirect)
+    {
+      const float samplingRate = cb.sparseRenderingArgs.mode == SparseRenderingMode::Off
+        ? 1.0f : cb.sparseRenderingArgs.pixelSamplingRate;
+      sharedRadiance += asfloat(receiverRadiance.xyz) / samplingRate;
+      if (receiverRadiance.w == kOpticalNrcResolved)
+      {
+        remodulatedTotalPrimaryRadiance = vec3(0);
+        remodulatedTotalSecondaryRadiance = vec3(0);
+        return;
+      }
+    }
+  }
 
   // Inactive pixels take default flags with no secondary surface, so this returns zero there.
   remodulatedTotalSecondaryRadiance = loadSecondaryRadiance(

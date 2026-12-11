@@ -1,0 +1,127 @@
+/*
+* Copyright (c) 2023-2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+
+#define RAB_HAS_CURRENT_GBUFFER 1
+#pragma once
+
+float getLobeAngleFromMaterial(OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction)
+{
+  const float perceptualRoughnessSquared = opaqueSurfaceMaterialInteraction.isotropicRoughness;
+  const float lobeAngleNorm = 2.0 * perceptualRoughnessSquared / (1.0 + perceptualRoughnessSquared);
+  const float specularRatio = calcBt709Luminance(opaqueSurfaceMaterialInteraction.baseReflectivity)
+                            / max(1.0e-6f, calcBt709Luminance(opaqueSurfaceMaterialInteraction.albedo + opaqueSurfaceMaterialInteraction.baseReflectivity));
+  const float finalLobeAngleNorm = lerp(1.0, lobeAngleNorm, specularRatio);
+  return pi * 0.25 * finalLobeAngleNorm;
+}
+
+// Shared first-bounce emissive estimator. The companion receiver is still in
+// its lighting slot when the direct pass uses it.
+void evaluateReceiverEmissiveNee(
+  uint2 pixelCoordinate, GeometryFlags geometryFlags, Ray primaryRay,
+  MinimalRayInteraction minimalRayInteraction, MinimalSurfaceInteraction minimalSurfaceInteraction,
+  OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
+  uint surfaceIndex, vec4 textureCoordinates, bool hasNrcTrainingPath,
+  out vec3 diffuseLight, out vec3 specularLight)
+{
+  diffuseLight = vec3(0);
+  specularLight = vec3(0);
+  RAB_RandomSamplerState rtxdiRNG = RAB_InitRandomSampler(pixelCoordinate, cb.frameIdx, kFirstBounceNeeCacheSamplerIndex);
+  uint jitter = sampleUniformIntRng(rtxdiRNG);
+  NEECell cell = NEECache.getCell(NEECache.pointToOffset(minimalSurfaceInteraction.position, minimalSurfaceInteraction.geometryNormal, jitter));
+  if (cell.isValid())
+  {
+    int candidateCount = cell.getCandidateCount();
+    bool reshuffleResilience = cb.neeCacheArgs.enableReshuffleResilience;
+
+    LightSample lightSample = {};
+    bool usedCachedSample = false;
+    int primitiveIndex = 0;
+    NEECandidate candidate;
+
+    if (candidateCount > 0)
+    {
+      float lightObjectPdf = 0;
+      candidate = cell.sampleCandidate(RAB_GetNextRandom(rtxdiRNG), lightObjectPdf);
+      primitiveIndex = candidate.getPrimitiveID();
+      vec3 uvw = vec3(RAB_GetNextRandom(rtxdiRNG), RAB_GetNextRandom(rtxdiRNG), RAB_GetNextRandom(rtxdiRNG));
+      float triangleArea;
+      float spreadAngle = getLobeAngleFromMaterial(opaqueSurfaceMaterialInteraction);
+      lightSample = NEECacheUtils.calculateLightSampleFromCandidate(
+        candidate.getSurfaceID(), primitiveIndex, candidate.getRange(), PrimitiveIDPrefixSum, uvw, lightObjectPdf, minimalSurfaceInteraction.position,
+        minimalRayInteraction.coneRadius, spreadAngle, triangleArea, true, kFootprintFromRayOriginClamped);
+    }
+    else if (reshuffleResilience)
+    {
+      // Fallback: candidates lost or reshuffled (BLAS rebuild changed prim count).
+      // Use cached world-space samples preserved by the update shader.
+      uint triangleID;
+      float spreadAngle = getLobeAngleFromMaterial(opaqueSurfaceMaterialInteraction);
+      lightSample = cell.getCachedLightSample(RAB_GetNextRandom(rtxdiRNG), minimalSurfaceInteraction.position,
+        minimalRayInteraction.coneRadius, spreadAngle, triangleID);
+      usedCachedSample = true;
+      // Invalidate cached samples whose pdf became zero (e.g. triangle faces away
+      // from the current shading point) to prevent NaN in MIS weight division.
+      if (lightSample.solidAnglePdf <= 0)
+      {
+        lightSample.radiance = 0;
+      }
+    }
+
+    if (any(lightSample.radiance > 0))
+    {
+      vec3 inputDirection = normalize(lightSample.position - minimalSurfaceInteraction.position);
+      float brdfSampleSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
+        opaqueSurfaceMaterialInteraction, opaqueLobeSampling(cb), minimalRayInteraction.viewDirection, inputDirection);
+      float misWeight = lightSample.solidAnglePdf / (brdfSampleSolidAnglePdf + lightSample.solidAnglePdf);
+      lightSample.radiance *= misWeight;
+
+      evaluateUnshadowedLight(lightSample, opaqueSurfaceMaterialInteraction, minimalRayInteraction, inputDirection, diffuseLight, specularLight);
+
+      uint8_t rayMask = OBJECT_MASK_OPAQUE | (geometryFlags.objectMask & OBJECT_MASK_ALL_DYNAMIC);
+      rayMask |= (cb.enableIndirectAlphaBlendShadows) ? OBJECT_MASK_ALPHA_BLEND : 0;
+
+      bool pomOpaqueSurfaceEncountered = surfaceIndex != SURFACE_INDEX_INVALID && cb.pomEnableNEECache &&
+        opaqueSurfaceMaterialInteractionHasHeightTexture(opaqueSurfaceMaterialInteraction);
+      evalNEESecondary(
+        lightSample, invalidRayPortalIndex, geometryFlags.portalSpace, rayMask, pomOpaqueSurfaceEncountered,
+        geometryFlags.isViewModel, primaryRay,
+        minimalRayInteraction, minimalSurfaceInteraction, opaqueSurfaceMaterialInteraction,
+        diffuseLight, specularLight,
+        surfaceIndex, textureCoordinates);
+
+      // Feed back to NEE cache hash tasks (skip when using cached samples — triangleID may be stale)
+      if ((!usedCachedSample || !reshuffleResilience)
+        && any(diffuseLight + specularLight > 0.0f)
+        && (hasNrcTrainingPath
+            || (pixelCoordinate.x + pixelCoordinate.y) % 4 == 0))
+      {
+        int prefixTask = NEECacheUtils.convertIDToPrefixSumID(candidate.getSurfaceID(), primitiveIndex, PrimitiveIDPrefixSum);
+        if (cb.neeCacheArgs.enableSpatialReuse)
+        {
+          jitter = sampleUniformIntRng(rtxdiRNG);
+          cell = NEECache.getCell(NEECache.pointToOffset(minimalSurfaceInteraction.position, minimalSurfaceInteraction.geometryNormal, jitter));
+        }
+        cell.insertSlotTask(prefixTask, diffuseLight + specularLight, false);
+      }
+    }
+  }
+}

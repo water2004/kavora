@@ -22,6 +22,8 @@
 #pragma once
 
 #include "rtx/pass/nrc/nrc_resolve_binding_indices.h"
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
+#include "rtx/algorithm/camera_transport.slangh"
 
 #define ENABLE_NRC 1  // Needed to access global values guarded by the define
 #include "rtx/external/NRC.slangh"
@@ -61,7 +63,15 @@ Texture2D<uint16_t> ActiveLocalPixelCoords;
 layout(binding = NRC_RESOLVE_BINDING_TILE_ACTIVE_COUNTS_INPUT)
 Texture2D<uint2> TileActiveCounts;
 
+layout(binding = NRC_RESOLVE_BINDING_PRIMARY_ATTENUATION)
+Texture2D<uint> PrimaryAttenuation;
+layout(binding = NRC_RESOLVE_BINDING_SECONDARY_ATTENUATION)
+Texture2D<uint> SecondaryAttenuation;
+
 // Inputs / Outputs
+
+layout(rgba32ui, binding = NRC_RESOLVE_BINDING_OPTICAL_RECEIVER_DATA)
+RWTexture2D<uint4> OpticalReceiverData;
 
 layout(rgba16f, binding = NRC_RESOLVE_BINDING_PRIMARY_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
 RWTexture2D<vec4> PrimaryDiffuseRadianceHitDistance;
@@ -380,6 +390,27 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
   }
 
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
+
+  if (cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect)
+  {
+    const uint4 pair = OpticalReceiverData[compactedCoordinate];
+    if (pair.w == kOpticalNrcPending)
+    {
+      const float3 transmission = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], cb.enableRaytracedRenderTarget);
+      const float3 reflection = unpackSceneAttenuation(SecondaryAttenuation[compactedCoordinate], cb.enableRaytracedRenderTarget);
+      const float3 transmitted = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[pair.x]);
+      const float3 reflected = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[pair.x + 1u]);
+      const float3 radiance = transmission * NrcDecodeLogLuvHdr(pair.y) * NrcSanitizeNansInfs(transmitted) +
+        reflection * NrcDecodeLogLuvHdr(pair.z) * NrcSanitizeNansInfs(reflected);
+      const uint resolved = cb.nrcArgs.nrcConstants.radianceCacheDirect ? kOpticalNrcResolved : kOpticalNrcResolvedIndirect;
+      OpticalReceiverData[compactedCoordinate] = uint4(asuint(radiance), resolved);
+      if (cb.debugView == DEBUG_VIEW_NRC_RESOLVED_RADIANCE)
+      {
+        storeInDebugView(pixelCoordinate, radiance);
+      }
+      return;
+    }
+  }
 
   const uint sampleIndex = 0;
   const uint samplesPerPixel = push.samplesPerPixel;

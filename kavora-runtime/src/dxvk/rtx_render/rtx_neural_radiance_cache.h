@@ -37,6 +37,9 @@ namespace dxvk {
   using NrcResolveFrame = FrameResourceView<
     &RaytracingFrame::m_raytraceArgs,
     &RaytracingFrame::m_sharedFlags,
+    &RaytracingFrame::m_opticalDirectMaterial,
+    &RaytracingFrame::m_primaryAttenuation,
+    &RaytracingFrame::m_secondaryAttenuation,
     &RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords,
     &RaytracingFrame::m_sparseRenderingTileActiveCounts,
     &RaytracingFrame::m_primaryIndirectDiffuseRadiance,
@@ -304,6 +307,9 @@ namespace dxvk {
     bool                   m_initSceneBounds = true;
 
     bool                   m_resetHistory = false;
+    static constexpr uint32_t kOpticalWarmupFrames = 8;
+    uint32_t               m_opticalQueryCapacity = 0;
+    uint32_t               m_opticalTrainingFrames = 0;
     VkDeviceSize           m_nrcVideoMemoryUsage = 0;
 
     float                  m_trainingLoss = 0.f;

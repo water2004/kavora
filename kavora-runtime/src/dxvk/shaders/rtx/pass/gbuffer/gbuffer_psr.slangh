@@ -658,7 +658,14 @@ void geometryPSRResolverVertex(
               surfaceInteraction.textureCoordinates, surfaceInteraction.textureCoordinateBounds);
           }
         }
-        direct.setReceiver(geometryPSRResolverState.isTransmissionPSR, surfaceInteraction.shadowTerminatorOffset);
+        const float3 position = surfaceInteraction.position;
+        const bool cacheable = cb.nrcArgs.opticalQueryLimit != 0 && geometryPSRResolverState.independentOptics &&
+          !geometryPSRResolverState.pomOpaqueSurfaceEncountered &&
+          !any(material.emissiveRadiance > 0.0f) && !polymorphicSurfaceMaterialInteractionHasSubsurface(material) &&
+          opaqueSurfaceMaterialInteractionCreate(material).isotropicRoughness > kMaxDiracReflectionRoughness &&
+          (cb.nrcArgs.wrapPositionsToSceneBounds ||
+           (all(position >= cb.nrcArgs.sceneBoundsMin) && all(position < cb.nrcArgs.sceneBoundsMax)));
+        direct.setReceiver(geometryPSRResolverState.isTransmissionPSR, surfaceInteraction.shadowTerminatorOffset, cacheable);
         OpticalDirectMaterialData[slot] = direct.words;
       }
     }

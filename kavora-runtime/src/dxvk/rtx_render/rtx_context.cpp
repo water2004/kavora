@@ -1242,6 +1242,7 @@ namespace dxvk {
     constants.enableNrc = nrc.isFrameReady();
     constants.offlineReferenceAccumulation = RtxOptions::useDenoiserReferenceMode();
     constants.allowNrcTraining = NeuralRadianceCache::NrcOptions::trainCache();
+    constants.enableDLSSRR = useRR;
     const auto sceneOrigin = getSceneManager().getSceneOrigin();
     nrc.setRaytraceArgs(constants, sceneOrigin);
 
@@ -1379,7 +1380,6 @@ namespace dxvk {
     constants.clearColorNormal = getSceneManager().getGlobals().clearColorNormal;
 
     // DLSS-RR
-    constants.enableDLSSRR = useRR;
     constants.setLogValueForDisocclusionMaskForDLSSRR = DxvkRayReconstruction::enableDisocclusionMaskBlur();
     constants.invalidateHistoryForAnimatedWater = DxvkRayReconstruction::invalidateHistoryForAnimatedWater();
     constants.water = m_common->waterSimulation().shaderArgs(sceneOrigin.x, RtxOptions::zUp() ? 0 : sceneOrigin.y);

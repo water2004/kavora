@@ -40,6 +40,7 @@
 #include "rtx/pass/sparse_rendering/compact_active_pixels_binding_indices.h"
 // Note: Needed for declaration of integration ray payload structure
 #include "rtx/algorithm/integrator.slangh"
+#include "rtx/pass/integrate/receiver_emissive_nee.slangh"
 
 #include "rtx/pass/integrate/integrate_direct.slangh"
 

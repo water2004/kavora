@@ -28,6 +28,7 @@ namespace dxvk {
 
   using IndirectIntegrationResources = FrameResourceView<
     &RaytracingFrame::m_sharedFlags,
+    &RaytracingFrame::m_opticalDirectMaterial,
     &RaytracingFrame::m_sharedMediumState,
     &RaytracingFrame::m_sharedTextureCoord,
     &RaytracingFrame::m_sharedSurfaceIndex,
@@ -62,6 +63,7 @@ namespace dxvk {
   using NeeIntegrationResources = FrameResourceView<
     &RaytracingFrame::m_compositeOutputExtent,
     &RaytracingFrame::m_sharedFlags,
+    &RaytracingFrame::m_opticalDirectMaterial,
     &RaytracingFrame::m_sharedIntegrationSurfacePdf,
     &RaytracingFrame::m_sharedMaterialData0,
     &RaytracingFrame::m_sharedMaterialData1,

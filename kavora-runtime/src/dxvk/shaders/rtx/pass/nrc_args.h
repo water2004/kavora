@@ -57,6 +57,6 @@ struct NrcArgs {
 
   uint boostEmissives;
   uint wrapPositionsToSceneBounds;
-  uint pad1;
+  uint opticalQueryLimit;
   uint pad2;
 };

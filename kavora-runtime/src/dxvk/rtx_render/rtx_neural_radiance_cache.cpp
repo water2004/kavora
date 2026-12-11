@@ -128,6 +128,9 @@ namespace dxvk {
 
         RW_STRUCTURED_BUFFER(NRC_RESOLVE_BINDING_NRC_DEBUG_TRAINING_PATH_INFO_INPUT_OUTPUT)
 
+        RW_TEXTURE2D(NRC_RESOLVE_BINDING_OPTICAL_RECEIVER_DATA)
+        TEXTURE2D(NRC_RESOLVE_BINDING_PRIMARY_ATTENUATION)
+        TEXTURE2D(NRC_RESOLVE_BINDING_SECONDARY_ATTENUATION)
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_PRIMARY_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_PRIMARY_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
@@ -434,6 +437,13 @@ namespace dxvk {
     NrcArgs& nrcArgs = constants.nrcArgs;
     m_nrcCtx->populateShaderConstants(nrcArgs.nrcConstants);
 
+    // One admitted pair replaces a camera query path and consumes at most one extra SDK record.
+    if (constants.enableIndependentReflections && constants.enableDLSSRR &&
+        nrcArgs.nrcConstants.enableTerminationHeuristic &&
+        m_opticalTrainingFrames >= kOpticalWarmupFrames && NrcOptions::resolveAddNrcQueriedRadiance() &&
+        !NrcOptions::enableDebugResolveMode() && !NrcOptions::enableNrcResolver()) {
+      nrcArgs.opticalQueryLimit = 2 * m_opticalQueryCapacity;
+    }
     nrcArgs.updatePathMaxBounces = calculateTrainingMaxPathBounces();
 
     // Russian roulette is disabled due to bias in NRC SDK when it is enabled
@@ -612,9 +622,19 @@ namespace dxvk {
       common->metaSparseRendering().isActive() && resources.getCompactedStorageCapacity() != 0;
     // Reference pixels trace without Surface NRC. The SDK reserves training queries separately.
     // Each Volume NRC continuation thread can append at most one additional surface query.
-    const nrc_uint2 queryDimensions = reference
+    nrc_uint2 queryDimensions = reference
       ? nrc_uint2 { VOLUME_NRC_LEVELS * VOLUME_NRC_BRICKS_X, VOLUME_NRC_BRICKS_Y * VOLUME_NRC_BRICKS_Z }
       : calculateQueryDimensions(resources, renderDimensions, queryPathsAreCompacted);
+    m_opticalQueryCapacity = 0;
+    if (!reference && RtxOptions::independentReflections() && common->metaRayReconstruction().useRayReconstruction() &&
+        queryDimensions.y < NRC_MAX_RAYTRACING_RESOLUTION_Y) {
+      // Bound the additional SDK storage even if every active pixel sees both optical receivers.
+      constexpr uint32_t maxExtraQueries = 64 * 1024;
+      const uint32_t extraBudget = std::min(maxExtraQueries, queryDimensions.x * queryDimensions.y / 4);
+      const uint32_t extraRows = std::min(extraBudget / queryDimensions.x, NRC_MAX_RAYTRACING_RESOLUTION_Y - queryDimensions.y);
+      queryDimensions.y += extraRows;
+      m_opticalQueryCapacity = queryDimensions.x * extraRows;
+    }
 
     const bool reinitializeNrcContext =
       m_recreateContext
@@ -821,6 +841,7 @@ namespace dxvk {
     // Propagate the cache reset, since the runtime queries this after the onFrameBegin calls
     if (hasCacheBeenReset) {
       m_resetHistory = hasCacheBeenReset;
+      m_opticalTrainingFrames = 0;
     }
 
     if (NrcOptions::clearBuffersOnFrameStart()) {
@@ -1188,6 +1209,9 @@ namespace dxvk {
       ctx.bindResourceBuffer(NRC_RESOLVE_BINDING_NRC_DEBUG_TRAINING_PATH_INFO_INPUT_OUTPUT, m_nrcCtx->getBufferSlice(ctx, nrc::BufferIdx::DebugTrainingPathInfo));
 
       ctx.bindResourceView(NRC_RESOLVE_BINDING_SHARED_FLAGS_INPUT, frame.get<&RaytracingFrame::m_sharedFlags>().view, nullptr);
+      ctx.bindResourceView(NRC_RESOLVE_BINDING_OPTICAL_RECEIVER_DATA, frame.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
+      ctx.bindResourceView(NRC_RESOLVE_BINDING_PRIMARY_ATTENUATION, frame.get<&RaytracingFrame::m_primaryAttenuation>().view, nullptr);
+      ctx.bindResourceView(NRC_RESOLVE_BINDING_SECONDARY_ATTENUATION, frame.get<&RaytracingFrame::m_secondaryAttenuation>().view, nullptr);
       ctx.bindResourceView(NRC_RESOLVE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, frame.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);
       ctx.bindResourceView(NRC_RESOLVE_BINDING_TILE_ACTIVE_COUNTS_INPUT, frame.get<&RaytracingFrame::m_sparseRenderingTileActiveCounts>().view, nullptr);
       ctx.bindResourceBuffer(NRC_RESOLVE_BINDING_RAYTRACE_ARGS_INPUT, DxvkBufferSlice(raytraceArgsBuffer, 0, raytraceArgsBuffer->info().size));
@@ -1338,6 +1362,11 @@ namespace dxvk {
 
       // NrcCtx::queryAndTrain() generated training records, so query them now
       copyNumberOfTrainingRecords(ctx);
+      // Delay first-hit inference while a newly initialized cache has little scene coverage.
+      if (m_opticalQueryCapacity != 0 && m_opticalTrainingFrames < kOpticalWarmupFrames &&
+          frame.get<&RaytracingFrame::m_raytraceArgs>().allowNrcTraining && getNumberOfTrainingRecords() != 0) {
+        ++m_opticalTrainingFrames;
+      }
     }
 
     if (!frame.get<&RaytracingFrame::m_raytraceArgs>().offlineReferenceAccumulation) {

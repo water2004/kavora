@@ -65,6 +65,7 @@
 #define COMPOSITE_RR_PRIMARY_MOTION_INPUT                            39
 #define COMPOSITE_CLOUD_SKY_INPUT                                   58
 #define COMPOSITE_ALPHA_BLEND_TRANSPORT_INPUT                       60
+#define COMPOSITE_OPTICAL_RECEIVER_DATA_INPUT                       61
 
 // Inputs/Outputs
 

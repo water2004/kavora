@@ -21,6 +21,8 @@
 */
 #pragma once
 
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
+
 #include "rtx/utility/common.slangh"
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/math.slangh"
@@ -162,6 +164,15 @@ void integrate_indirect_pass(uvec2 threadIndex)
   // Deserialize flags
 
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
+
+  // The paired queries replace the camera continuation. Training still starts
+  // from the receiver selected by the existing NRC training lattice.
+  if (!isCacheUpdate && cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect &&
+      OpticalReceiverData[compactedCoordinate].w == kOpticalNrcPending)
+  {
+    IndirectRadianceHitDistance[compactedCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
+    return;
+  }
 
   // Check if the GBuffer was hit on the selected integration surface
 

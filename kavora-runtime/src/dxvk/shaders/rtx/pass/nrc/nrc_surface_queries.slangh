@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include "nrc/Include/NrcHelpers.hlsli"
+#include "rtx/pass/nrc/nrc_utilities.slangh"
+
+// Each participating lane reserves the same number of consecutive records. Partial
+// waves and an odd number of remaining records cannot leave holes in the SDK batch.
+uint reserveSurfaceNrcQueries(RWStructuredBuffer<uint> counters, uint capacity, uint recordsPerLane)
+{
+  const uint lane = WavePrefixCountBits(true);
+  const uint requested = WaveActiveCountBits(true);
+  uint base = 0;
+  uint claimed = 0;
+  if (WaveIsFirstLane())
+  {
+    const uint counter = uint(NrcCounter::Queries);
+    base = counters[counter];
+    [loop]
+    while (base < capacity)
+    {
+      claimed = min(requested, (capacity - base) / recordsPerLane);
+      if (claimed == 0)
+      {
+        break;
+      }
+      uint observed;
+      InterlockedCompareExchange(counters[counter], base, base + claimed * recordsPerLane, observed);
+      if (base == observed)
+      {
+        break;
+      }
+      base = observed;
+      claimed = 0;
+    }
+  }
+  base = WaveReadLaneFirst(base);
+  claimed = WaveReadLaneFirst(claimed);
+  return lane < claimed ? base + lane * recordsPerLane : Nrc::kInvalidQueryBufferIndex;
+}
+
+struct SurfaceNrcQueries
+{
+  RWStructuredBuffer<NrcRadianceParams> parameters;
+  RWStructuredBuffer<uint> counters;
+  StructuredBuffer<float3> outputRadiance;
+
+  uint append(NrcRadianceParams value)
+  {
+    uint inputCapacity;
+    uint inputStride;
+    parameters.GetDimensions(inputCapacity, inputStride);
+    uint outputCapacity;
+    uint outputStride;
+    outputRadiance.GetDimensions(outputCapacity, outputStride);
+    const uint index = reserveSurfaceNrcQueries(counters, min(inputCapacity, outputCapacity), 1u);
+    if (index != Nrc::kInvalidQueryBufferIndex)
+    {
+      parameters[index] = value;
+    }
+    return index;
+  }
+};
+
+NrcEncodedPosition encodeSurfaceNrcPosition(float3 position, NrcArgs args)
+{
+  if (args.wrapPositionsToSceneBounds)
+  {
+    const float3 extent = args.sceneBoundsMax - args.sceneBoundsMin;
+    position = args.sceneBoundsMin + frac((position - args.sceneBoundsMin) / extent) * extent;
+  }
+  return NrcEncodePosition(position, args.nrcConstants);
+}
+
+NrcRadianceParams surfaceNrcParameters(float3 position, OpaqueSurfaceMaterialInteraction material, float3 view)
+{
+  NrcRadianceParams result;
+  result.encodedPosition = encodeSurfaceNrcPosition(position, cb.nrcArgs);
+  result.roughness = roughnessToPerceptualRoughness(material.isotropicRoughness);
+  result.normal = NrcSafeCartesianToSphericalUnorm(material.shadingNormal);
+  result.viewDirection = NrcSafeCartesianToSphericalUnorm(view);
+  result.albedo = material.albedo;
+  result.specular = material.baseReflectivity;
+  return result;
+}

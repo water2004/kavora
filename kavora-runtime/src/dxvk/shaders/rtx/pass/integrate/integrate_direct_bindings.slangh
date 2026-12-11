@@ -51,8 +51,20 @@ Texture2D<uint> SharedMaterialData0;
 [[vk::binding(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA1_INPUT)]]
 Texture2D<uint> SharedMaterialData1;
 
-[[vk::binding(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT)]]
-Texture2D<uint4> OpticalDirectMaterialData;
+#include "nrc/Include/NrcStructures.h"
+
+layout(rgba32ui, binding = INTEGRATE_DIRECT_BINDING_OPTICAL_RECEIVER_DATA)
+RWTexture2D<uint4> OpticalDirectMaterialData;
+
+layout(binding = INTEGRATE_DIRECT_BINDING_NRC_QUERY_PARAMS)
+RWStructuredBuffer<NrcRadianceParams> SurfaceQueryParameters;
+layout(binding = INTEGRATE_DIRECT_BINDING_NRC_COUNTERS)
+RWStructuredBuffer<uint> SurfaceQueryCounters;
+layout(binding = INTEGRATE_DIRECT_BINDING_NRC_TRAINING_QUERY_RESERVOIR)
+Texture2D<uint> NrcTrainingQueryReservoir;
+
+layout(binding = INTEGRATE_DIRECT_BINDING_PRIMITIVE_ID_PREFIX_SUM)
+StructuredBuffer<uint> PrimitiveIDPrefixSum;
 
 [[vk::binding(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT)]]
 StructuredBuffer<OpticalDirectCoordinates> OpticalDirectCoordinatesData;

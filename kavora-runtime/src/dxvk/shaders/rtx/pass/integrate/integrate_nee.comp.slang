@@ -36,17 +36,9 @@
 #include "rtx/algorithm/nee_cache.h"
 #include "rtx/algorithm/integrator.slangh"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
 #include "rtx/pass/nrc/nrc_debug_view_utilities.slangh"
-
-float getLobeAngleFromMaterial(OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction)
-{
-  const float perceptualRoughnessSquared = opaqueSurfaceMaterialInteraction.isotropicRoughness;
-  const float lobeAngleNorm = 2.0 * perceptualRoughnessSquared / (1.0 + perceptualRoughnessSquared);
-  const float specularRatio = calcBt709Luminance(opaqueSurfaceMaterialInteraction.baseReflectivity)
-                            / calcBt709Luminance(opaqueSurfaceMaterialInteraction.albedo + opaqueSurfaceMaterialInteraction.baseReflectivity);
-  const float finalLobeAngleNorm = lerp(1.0, lobeAngleNorm, specularRatio);
-  return pi * 0.25 * finalLobeAngleNorm;
-}
+#include "rtx/pass/integrate/receiver_emissive_nee.slangh"
 
 void addRadianceToNrcTrainingPathVertex(
   uvec2 trainingPixelCoordinate,
@@ -132,10 +124,23 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
   // Everything above is addressed by the compacted coordinate, so the pixel coordinate is deferred past both early-outs.
   const uvec2 pixelCoordinate = loadLaunchPixelCoordinate(threadIndex, ActivePixelCoords, cb.sparseRenderingArgs);
 
+  // Indirect optical queries get emissive NEE in the direct pass. A full-radiance
+  // query only needs this explicit sample when the receiver supplies a training path.
+  const bool cachedPair = cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect &&
+    OpticalReceiverData[compactedCoordinate].w == kOpticalNrcPending;
+  uint2 nrcTrainingPixelCoordinate;
+  const bool hasNrcTrainingPath = cb.enableNrc && cb.allowNrcTraining &&
+    Nrc::calculateNrcTrainingPathForQueryPixel(pixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
+      NrcTrainingQueryReservoir, cb.nrcArgs, nrcTrainingPixelCoordinate);
+  if (cachedPair && (!cb.nrcArgs.nrcConstants.radianceCacheDirect || !hasNrcTrainingPath))
+  {
+    PrimaryIndirectDiffuseLobeRadianceHitDistance[compactedCoordinate] = indirectDiffuseOutput;
+    PrimaryIndirectSpecularLobeRadianceHitDistance[compactedCoordinate] = indirectSpecularOutput;
+    return;
+  }
+
   // Note: Re-derive the original primary ray direction.
   const Ray originalPrimaryRay = rayCreatePrimaryFromPixel(cb.camera, pixelCoordinate);
-
-  RAB_RandomSamplerState rtxdiRNG = RAB_InitRandomSampler(pixelCoordinate, cb.frameIdx, kFirstBounceNeeCacheSamplerIndex);
 
   // Deserialize the Ray
   GBufferMemoryMinimalRay gBufferMemoryMinimalRay;
@@ -158,120 +163,26 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
     PrimaryWorldShadingNormal, PrimaryPerceptualRoughness, PrimaryAlbedo, PrimaryBaseReflectivity,
     SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
 
-  // Perform next event estimation on cached emissive triangle list
-  if (cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce &&
+  if (cb.neeCacheArgs.enableOnFirstBounce &&
       polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
   {
-    uint jitter = sampleUniformIntRng(rtxdiRNG);
-    NEECell cell = NEECache.getCell(NEECache.pointToOffset(minimalSurfaceInteraction.position, minimalSurfaceInteraction.geometryNormal, jitter));
-    if (cell.isValid())
+    vec3 diffuseLight;
+    vec3 specularLight;
+    evaluateReceiverEmissiveNee(pixelCoordinate, geometryFlags, primaryRay,
+      minimalRayInteraction, minimalSurfaceInteraction,
+      opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction),
+      SharedSurfaceIndex[compactedCoordinate], asfloat(SharedTextureCoord[compactedCoordinate]),
+      hasNrcTrainingPath, diffuseLight, specularLight);
+
+    // On paired paths this contribution belongs to the selected indirect estimate.
+    const float cameraWeight = geometryFlags.pairedOpticalDirect
+      ? rcp(SharedIntegrationSurfacePdf[compactedCoordinate]) : 1.0f;
+    indirectDiffuseOutput.xyz += diffuseLight * cameraWeight;
+    indirectSpecularOutput.xyz += specularLight * cameraWeight;
+
+    if (hasNrcTrainingPath && any(diffuseLight + specularLight > 0))
     {
-      int candidateCount = cell.getCandidateCount();
-      bool reshuffleResilience = cb.neeCacheArgs.enableReshuffleResilience;
-
-      OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction = opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
-
-      LightSample lightSample;
-      bool usedCachedSample = false;
-      int primitiveIndex = 0;
-      NEECandidate candidate;
-
-      if (candidateCount > 0)
-      {
-        float lightObjectPdf = 0;
-        candidate = cell.sampleCandidate(RAB_GetNextRandom(rtxdiRNG), lightObjectPdf);
-        primitiveIndex = candidate.getPrimitiveID();
-        vec3 uvw = vec3(RAB_GetNextRandom(rtxdiRNG), RAB_GetNextRandom(rtxdiRNG), RAB_GetNextRandom(rtxdiRNG));
-        float triangleArea;
-        float spreadAngle = getLobeAngleFromMaterial(opaqueSurfaceMaterialInteraction);
-        lightSample = NEECacheUtils.calculateLightSampleFromCandidate(
-          candidate.getSurfaceID(), primitiveIndex, candidate.getRange(), PrimitiveIDPrefixSum, uvw, lightObjectPdf, minimalSurfaceInteraction.position,
-          minimalRayInteraction.coneRadius, spreadAngle, triangleArea, true, kFootprintFromRayOriginClamped);
-      }
-      else if (reshuffleResilience)
-      {
-        // Fallback: candidates lost or reshuffled (BLAS rebuild changed prim count).
-        // Use cached world-space samples preserved by the update shader.
-        uint triangleID;
-        float spreadAngle = getLobeAngleFromMaterial(opaqueSurfaceMaterialInteraction);
-        lightSample = cell.getCachedLightSample(RAB_GetNextRandom(rtxdiRNG), minimalSurfaceInteraction.position,
-          minimalRayInteraction.coneRadius, spreadAngle, triangleID);
-        usedCachedSample = true;
-        // Invalidate cached samples whose pdf became zero (e.g. triangle faces away
-        // from the current shading point) to prevent NaN in MIS weight division.
-        if (lightSample.solidAnglePdf <= 0)
-        {
-          lightSample.radiance = 0;
-        }
-      }
-
-      if (any(lightSample.radiance > 0))
-      {
-        vec3 diffuseLight = 0;
-        vec3 specularLight = 0;
-        vec3 inputDirection = normalize(lightSample.position - minimalSurfaceInteraction.position);
-        float brdfSampleSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
-          opaqueSurfaceMaterialInteraction, opaqueLobeSampling(cb), minimalRayInteraction.viewDirection, inputDirection);
-        float misWeight = lightSample.solidAnglePdf / (brdfSampleSolidAnglePdf + lightSample.solidAnglePdf);
-        lightSample.radiance *= misWeight;
-
-        evaluateUnshadowedLight(lightSample, opaqueSurfaceMaterialInteraction, minimalRayInteraction, inputDirection, diffuseLight, specularLight);
-
-        uint8_t rayMask = OBJECT_MASK_OPAQUE | (geometryFlags.objectMask & OBJECT_MASK_ALL_DYNAMIC);
-        rayMask |= (cb.enableIndirectAlphaBlendShadows) ? OBJECT_MASK_ALPHA_BLEND : 0;
-
-        bool pomOpaqueSurfaceEncountered = cb.pomEnableNEECache && opaqueSurfaceMaterialInteractionHasHeightTexture(opaqueSurfaceMaterialInteraction);
-        evalNEESecondary(
-          lightSample, invalidRayPortalIndex, geometryFlags.portalSpace, rayMask, pomOpaqueSurfaceEncountered,
-          geometryFlags.isViewModel, primaryRay,
-          minimalRayInteraction, minimalSurfaceInteraction, opaqueSurfaceMaterialInteraction,
-          diffuseLight, specularLight,
-          SharedSurfaceIndex[compactedCoordinate],
-          asfloat(SharedTextureCoord[compactedCoordinate]));
-
-        // Coordinate of a training path in NRC training pixel coordinate space
-        uvec2 nrcTrainingPixelCoordinate;
-        bool hasNrcTrainingPath = false;
-
-        if (cb.enableNrc && cb.allowNrcTraining)
-        {
-          // Resampling picks a cell's query pixel out of pixel activity, so the deterministic lattice would credit
-          // this radiance to a cell whose path was drawn from some other pixel.
-          hasNrcTrainingPath = Nrc::calculateNrcTrainingPathForQueryPixel(
-            pixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
-            NrcTrainingQueryReservoir, cb.nrcArgs, nrcTrainingPixelCoordinate);
-        }
-
-        // Feed back to NEE cache hash tasks (skip when using cached samples — triangleID may be stale)
-        if ((!usedCachedSample || !reshuffleResilience)
-          && any(diffuseLight + specularLight) > 0
-          && (hasNrcTrainingPath
-              || (pixelCoordinate.x + pixelCoordinate.y) % 4 == 0))
-        {
-          int prefixTask = NEECacheUtils.convertIDToPrefixSumID(candidate.getSurfaceID(), primitiveIndex, PrimitiveIDPrefixSum);
-          if (cb.neeCacheArgs.enableSpatialReuse)
-          {
-            jitter = sampleUniformIntRng(rtxdiRNG);
-            cell = NEECache.getCell(NEECache.pointToOffset(minimalSurfaceInteraction.position, minimalSurfaceInteraction.geometryNormal, jitter));
-          }
-          cell.insertSlotTask(prefixTask, diffuseLight + specularLight, false);
-        }
-
-        // On paired paths this contribution still belongs to the selected indirect estimate.
-        // Cache feedback and NRC training use the physical radiance of the endpoint.
-        const float cameraWeight = geometryFlags.pairedOpticalDirect
-          ? rcp(SharedIntegrationSurfacePdf[compactedCoordinate]) : 1.0f;
-        indirectDiffuseOutput.xyz += diffuseLight * cameraWeight;
-        indirectSpecularOutput.xyz += specularLight * cameraWeight;
-
-        // Add the sampled NEE Cache light radiance to NRC training paths
-        if (hasNrcTrainingPath)
-        {
-          const uint bounceIndex = 0;
-          const vec3 neeRadiance = diffuseLight + specularLight;
-          addRadianceToNrcTrainingPathVertex(nrcTrainingPixelCoordinate, bounceIndex, neeRadiance);
-        }
-      }
+      addRadianceToNrcTrainingPathVertex(nrcTrainingPixelCoordinate, 0u, diffuseLight + specularLight);
     }
   }
 

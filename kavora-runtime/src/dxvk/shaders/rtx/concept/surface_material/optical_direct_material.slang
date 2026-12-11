@@ -41,6 +41,8 @@ public struct OpticalDirectMaterial
   static const uint independent = 1u << 29;
   static const uint reflected = 1u << 30;
   static const uint transmitted = 1u << 31;
+  // The subsurface measurement is non-negative, leaving its half-float sign bit free.
+  static const uint uncacheableReceiver = 1u << 15;
 
   public static uint4 initial(bool detached)
   {
@@ -54,9 +56,12 @@ public struct OpticalDirectMaterial
       (present == (reflected | transmitted) || (words.x & independent) != 0);
   }
 
-  [mutating] public void setReceiver(bool transmission, float shadowOffset)
+  public bool canQueryBoth() { return (words.y & uncacheableReceiver) == 0; }
+
+  [mutating] public void setReceiver(bool transmission, float shadowOffset, bool cacheable)
   {
     words.x |= transmission ? transmitted : reflected;
+    words.y |= cacheable ? 0u : uncacheableReceiver;
     if (!transmission)
     {
       words.y = (words.y & 0xffffu) | (f32tof16(shadowOffset) << 16);
@@ -68,7 +73,7 @@ public struct OpticalDirectMaterial
     // The ordinary opaque layout uses bits 16..23 for emission. PSR has already integrated emission.
     words.x = (words.x & (independent | reflected | transmitted)) | (opaqueData & materialDataMask) | (uint(material.bdata1) << 16) |
       (uint(objectMask & OBJECT_MASK_ALL_PLAYER_MODEL) << playerMaskShift) | (usesPom ? companionPom : 0u);
-    words.y = (words.y & 0xffff0000u) | f32tof16(material.fdata5);
+    words.y = (words.y & 0xffff8000u) | (f32tof16(material.fdata5) & 0x7fffu);
     words.zw = uint2(material.i32data0, material.i32data1);
   }
 
@@ -79,7 +84,7 @@ public struct OpticalDirectMaterial
 
   public void restoreSubsurface(inout PolymorphicSurfaceMaterialInteraction material)
   {
-    material.fdata5 = f16tof32(words.y & 0xffffu);
+    material.fdata5 = f16tof32(words.y & 0x7fffu);
     material.bdata1 = uint8_t(words.x >> 16);
     material.bdata2 = 0;
     material.i32data0 = words.z;

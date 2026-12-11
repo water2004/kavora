@@ -380,7 +380,7 @@ void sampleAndStoreIndirectRayPathSample(
   MinimalSurfaceInteraction primarySurfaceInteraction,
   uint packedGeometryTBN,
   PolymorphicSurfaceMaterialInteraction primaryPolymorphicSurfaceMaterialInteraction,
-  inout GeometryFlags geometryFlags)
+  inout GeometryFlags geometryFlags, bool usesOpticalReceiverNee)
 {
   const uint8_t materialType = polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction);
   uint mediumState = materialType == surfaceMaterialTypeTranslucent || geometryFlags.insideMedium
@@ -456,8 +456,8 @@ void sampleAndStoreIndirectRayPathSample(
       sampleUniformIntRng(rng)));
   }
 
-  // First-bounce NEE samples only the primary opaque receiver. Secondary paths can still populate the cache.
-  const bool usesNeeCache = neeCacheEnabled && geometryFlags.primarySelectedIntegrationSurface &&
+  // The paired receiver estimator evaluates first-bounce NEE in either lighting slot.
+  const bool usesNeeCache = neeCacheEnabled && (geometryFlags.primarySelectedIntegrationSurface || usesOpticalReceiverNee) &&
     materialType == surfaceMaterialTypeOpaque;
   const uint packedNeeData = uint(float16BitsToUint16(float16_t(totalPdf))) | (neeCell << 16) |
     (usesNeeCache ? kFirstBounceNeeCacheMisBit : 0u);
@@ -484,7 +484,8 @@ void integrateDirectPath(
   Ray primaryRay, MinimalRayInteraction primaryMinimalRayInteraction, MinimalSurfaceInteraction primarySurfaceInteraction,
   uint32_t primaryPackedGeometryTBN,
   PolymorphicSurfaceMaterialInteraction primaryPolymorphicSurfaceMaterialInteraction,
-  bool companion, OpticalDirectCoordinates companionCoordinates)
+  bool companion, OpticalDirectCoordinates companionCoordinates, bool evaluateLighting,
+  bool evaluateReceiverEmissive, bool hasNrcTrainingPath)
 {
 
   // Note: Throughput starts off by dividing by the PDF for the integration surface from the g-buffer pass.
@@ -500,7 +501,7 @@ void integrateDirectPath(
   float lightHitDistance = 0.0f;
   float illuminance = 0;
 
-  if (cb.enableDirectLighting && polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
+  if (evaluateLighting && cb.enableDirectLighting && polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
   {
     OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction = opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction);
 
@@ -563,6 +564,19 @@ void integrateDirectPath(
         RAB_StoreReservoir(reservoir, pixelCoordinate, RTXDI_GetSpatialOutputPage());
       }
     }
+  }
+
+  if (evaluateReceiverEmissive)
+  {
+    vec3 emissiveDiffuse;
+    vec3 emissiveSpecular;
+    // Parallax and subsurface receivers are excluded before optical NRC queries are emitted.
+    evaluateReceiverEmissiveNee(pixelCoordinate, geometryFlags, primaryRay,
+      primaryMinimalRayInteraction, primarySurfaceInteraction,
+      opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction),
+      SURFACE_INDEX_INVALID, vec4(0), hasNrcTrainingPath, emissiveDiffuse, emissiveSpecular);
+    diffuseLobeRadiance += emissiveDiffuse;
+    specularLobeRadiance += emissiveSpecular;
   }
 
   // Output direct lighting radiance information

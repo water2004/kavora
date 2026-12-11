@@ -30,6 +30,9 @@
 layout(r16ui, binding = INTEGRATE_NEE_BINDING_SHARED_FLAGS_INPUT)
 Texture2D<uint16_t> SharedFlags;
 
+layout(binding = INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_DATA)
+Texture2D<uint4> OpticalReceiverData;
+
 layout(r32ui, binding = INTEGRATE_NEE_BINDING_SHARED_MATERIAL_DATA0_INPUT)
 Texture2D<uint> SharedMaterialData0;
 

@@ -41,6 +41,9 @@ Texture2D<float> SharedRadianceB;
 
 layout(binding = COMPOSITE_PRIMARY_ATTENUATION_INPUT)
 RWTexture2D<uint> PrimaryAttenuation;
+
+layout(binding = COMPOSITE_OPTICAL_RECEIVER_DATA_INPUT)
+Texture2D<uint4> OpticalReceiverData;
 layout(binding = COMPOSITE_PRIMARY_SPECULAR_ALBEDO_INPUT)
 Texture2D<float4> PrimarySpecularAlbedo;
 layout(binding = COMPOSITE_PRIMARY_LINEAR_VIEW_Z_INPUT)
