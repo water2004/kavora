@@ -89,6 +89,15 @@ struct GeometryFlags
     set { _encodedFlags = (_encodedFlags & ~(1 << 9)) | (newValue ? (1 << 9) : 0); }
   }
 
+  // Before direct integration bit 10 tells RTXDI whether its camera geometry
+  // belongs to an interface rather than the lighting receiver in the slot.
+  property bool independentOpticalReceiver
+  {
+    get { return (_encodedFlags & (1 << 10)) != 0; }
+    set { _encodedFlags = (_encodedFlags & ~(1 << 10)) | (newValue ? (1 << 10) : 0); }
+  }
+
+  // Direct integration replaces bit 10 after RTXDI has consumed the receiver flag.
   // Diffuse transmission uses diffuse reconstruction without changing its transport-lobe classification.
   property bool firstSampledLobeUsesDiffuseSignal
   {

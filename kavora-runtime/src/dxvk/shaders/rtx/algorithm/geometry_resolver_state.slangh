@@ -353,7 +353,7 @@ struct GeometryPSRResolverState : IBasePayloadState
 
   // Note: Indicates if this invocation is dealing with what is to be considered a "primary" surface, versus a secondary
   // one, and thus should output to the primary set of buffers.
-  property bool primarySurface 
+  property bool primaryLightingSlot
   {
     get { return packedFlagGet(_encodedFlags, 1 << 2); }
     set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 2, newValue); }
@@ -421,6 +421,13 @@ struct GeometryPSRResolverState : IBasePayloadState
   {
     get { return packedFlagGet(_encodedFlags, 1 << 12); }
     set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 12, newValue); }
+  }
+
+  // The path contributes radiance without projecting its terminal surface into the interface guide.
+  property bool independentOptics
+  {
+    get { return packedFlagGet(_encodedFlags, 1 << 13); }
+    set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 13, newValue); }
   }
 
   property bool directionAltered

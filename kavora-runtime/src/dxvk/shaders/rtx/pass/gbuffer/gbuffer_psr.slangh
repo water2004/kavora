@@ -45,7 +45,8 @@ static const uint8_t psrTypeTransmission = uint8_t(1);
 // Note: Logic grouped into function to make loop count termination more unified with non-PSR continuation cases in calling logic.
 void geometryPSRResolverEvaluateContinuation(
   inout GeometryPSRResolverState geometryPSRResolverState, uint8_t psrType,
-  MinimalRayInteraction minimalRayInteraction, PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
+  RayInteraction minimalRayInteraction, PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
+  Surface surface, SurfaceInteraction point,
   inout SurfaceMaterialInteractionPSRSample surfaceMaterialInteractionReflectionPSRSample,
   inout SurfaceMaterialInteractionPSRSample surfaceMaterialInteractionTransmissionPSRSample,
   inout vec3 diffuseLayerWeight,
@@ -71,6 +72,11 @@ void geometryPSRResolverEvaluateContinuation(
     isLastBounce = geometryPSRResolverState.bounceIteration >= cb.pstrMaxBounces;
   }
 
+  if (cb.enableIndependentReflections && geometryPSRResolverState.independentOptics && isLastBounce)
+  {
+    shouldTerminate = true;
+  }
+
   // We currently don't support reflections off of POM
   if (!cb.pomEnablePSR && polymorphicSurfaceMaterialInteractionHasHeightTexture(polymorphicSurfaceMaterialInteraction))
   {
@@ -89,8 +95,8 @@ void geometryPSRResolverEvaluateContinuation(
 
   // Note: Selected integration surface not relevant when evaluating a PSR path, only used on the first hit. Random state not
   // needed either in this case as the RNG is only used for doing this stochastic selection.
-  RNG continuationRandomState = createRNG(geometryPSRResolverState.pixelCoordinate,
-    cb.frameIdx + geometryPSRResolverState.bounceIteration);
+  const uint bounce = geometryPSRResolverState.bounceIteration;
+  RNG continuationRandomState = createRNG(geometryPSRResolverState.pixelCoordinate, cb.frameIdx + bounce);
   bool dummyReflectionSelectedIntegrationSurface;
   float dummySelectedIntegrationSurfacePdf;
 
@@ -99,6 +105,72 @@ void geometryPSRResolverEvaluateContinuation(
     surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
     diffuseLayerWeight, dummyReflectionSelectedIntegrationSurface, dummySelectedIntegrationSurfacePdf,
     transmissionMedium, penetrateSurface);
+
+  if (cb.enableIndependentReflections && (!geometryPSRResolverState.renderTargetPath || geometryPSRResolverState.independentOptics))
+  {
+    const bool translucent = polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeTranslucent;
+    const bool eligibleReflection = surfaceMaterialInteractionReflectionPSRSample.performPSR;
+    const bool eligibleTransmission = surfaceMaterialInteractionTransmissionPSRSample.performPSR;
+    const bool canReplace = (eligibleReflection || eligibleTransmission) &&
+      supportsVirtualOpticalSurface(surface, point, polymorphicSurfaceMaterialInteraction);
+
+    // A loose reflection or a mixed BSDF becomes an ordinary lighting receiver.
+    if (polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque && !canReplace)
+    {
+      useReflectionPSRSample = false;
+      useTransmissionPSRSample = false;
+      return;
+    }
+
+    if (translucent && (eligibleReflection || eligibleTransmission) &&
+        (geometryPSRResolverState.independentOptics || !canReplace))
+    {
+      if (!geometryPSRResolverState.independentOptics && !geometryPSRResolverState.renderTargetPath)
+      {
+        // A mirror can see a moving dielectric. Keep the guide at that interface
+        // in the mirror's virtual space while the remaining lighting continues.
+        const uint2 pixel = geometryPSRResolverState.pixelCoordinate;
+        const float4 rotation = geometryPSRResolverState.accumulatedRotation;
+        const float3 motion = quaternionTransformVector(rotation, point.motion, true);
+        const VirtualHitProjection projection = projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, pixel,
+          geometryPSRResolverState.apparentHitDistance, motion);
+        if (geometryPSRResolverState.primaryLightingSlot)
+        {
+          writeOpticalInterface(pixel, projection, surface, point, polymorphicSurfaceMaterialInteraction,
+            diffuseLayerWeight, eligibleReflection ? surfaceMaterialInteractionReflectionPSRSample.attenuation : float3(0),
+            geometryPSRResolverState.attenuation, rotation, true, geometryPSRResolverState.isViewModelSurface,
+            minimalRayInteraction.coneRadius, 1.0f);
+        }
+        else
+        {
+          resolveRRSpecularMotion(pixel, false, projection.screenSpaceMotion);
+        }
+      }
+      geometryPSRResolverState.independentOptics = true;
+
+      useReflectionPSRSample = eligibleReflection;
+      useTransmissionPSRSample = eligibleTransmission;
+      if (eligibleReflection && eligibleTransmission)
+      {
+        RNG branchRng = createRNGStream(geometryPSRResolverState.pixelCoordinate, cb.frameIdx, RNGStream::OpticalSurface,
+          2u * bounce + uint(geometryPSRResolverState.isTransmissionPSR));
+        float pdf;
+        useReflectionPSRSample = sampleIndependentOpticalPath(getNextBlueNoiseQuantile(branchRng),
+          surfaceMaterialInteractionReflectionPSRSample.attenuation,
+          surfaceMaterialInteractionTransmissionPSRSample.attenuation, pdf);
+        useTransmissionPSRSample = !useReflectionPSRSample;
+        if (useReflectionPSRSample)
+        {
+          surfaceMaterialInteractionReflectionPSRSample.attenuation /= pdf;
+        }
+        else
+        {
+          surfaceMaterialInteractionTransmissionPSRSample.attenuation /= pdf;
+        }
+      }
+      return;
+    }
+  }
 
   // Calculate transmission related PSR flags
 
@@ -208,8 +280,9 @@ void outputPsrMiss(__ref GeometryPSRResolverState state)
     updateNrcOnGBufferMiss(state.pixelCoordinate, state.compactedCoordinate);
   }
   storeGBufferRadiance(state.pixelCoordinate, state.radiance);
-  geometryResolverOutputMissDynamic(state.primarySurface, state.selectedIntegrationSurface,
-    state.pixelCoordinate, state.compactedCoordinate);
+  geometryResolverOutputMissDynamic(state.primaryLightingSlot, state.selectedIntegrationSurface,
+    state.pixelCoordinate, state.compactedCoordinate,
+    state.independentOptics);
 }
 
 [ForceInline]
@@ -381,7 +454,27 @@ void geometryPSRResolverVertex(
     const bool waterPath = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0 &&
       WaterOpticsCurrent[pixel].y != 0 && !geometryPSRResolverState.renderTargetPath &&
       !geometryPSRResolverState.viewModelOpticalPath;
-    if (waterPath)
+    if (geometryPSRResolverState.independentOptics)
+    {
+      if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !geometryPSRResolverState.isTransmissionPSR)
+      {
+        if (waterPath)
+        {
+          WaterOpticalMotion optical;
+          float depth;
+          const WaterOpticalEndpoint endpoint = waterOpticalBackgroundEndpoint(pixel, ray.origin, ray.direction,
+            segment.cloudMoments, geometryPSRResolverState.apparentHitDistance, 1.0f, depth);
+          optical.history = solveWaterOpticalMotion(pixel, ray.direction, endpoint, false, 1.0f,
+            geometryPSRResolverState.isFirstBounce(), false, optical.motion, optical.endpoint);
+          recordIndependentWaterReflection(pixel, optical);
+        }
+        else
+        {
+          resolveRRSpecularMotion(pixel, false, rejectedRRSpecularMotion(cb.camera));
+        }
+      }
+    }
+    else if (waterPath)
     {
       WaterOpticalMotion optical;
       float depth;
@@ -392,9 +485,9 @@ void geometryPSRResolverVertex(
       const float3 sky = waterOpticalSkyAlbedo(ray.direction, boundaryRadiance);
       const float3 guideThroughput = lerp(float3(geometryPSRResolverState.attenuation),
         incomingThroughput, saturate(segment.cloudMoments.y));
-      const bool dominant = resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.primarySurface,
+      const bool dominant = resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.primaryLightingSlot,
         guideThroughput, calcBt709Luminance(guideThroughput * sky), depth, optical, float4(0.0f), sky, float3(0.0f), true, false);
-      if (geometryPSRResolverState.primarySurface)
+      if (geometryPSRResolverState.primaryLightingSlot)
       {
         if (optical.matched())
         {
@@ -413,7 +506,7 @@ void geometryPSRResolverVertex(
     else if (geometryPSRResolverState.viewModelOpticalPath)
     {
       const vec2 motion = projectViewModelOpticalMiss(cb.camera, pixel, ray.direction, geometryPSRResolverState.accumulatedRotation);
-      if (geometryPSRResolverState.primarySurface)
+      if (geometryPSRResolverState.primaryLightingSlot)
       {
         PrimaryScreenSpaceMotionVector[pixel] = motion;
       }
@@ -422,13 +515,13 @@ void geometryPSRResolverVertex(
         resolveRRSpecularMotion(pixel, false, motion);
       }
     }
-    else if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !geometryPSRResolverState.primarySurface)
+    else if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !geometryPSRResolverState.primaryLightingSlot)
     {
       resolveRRSpecularMotion(pixel, false, calcMotionVectorForRayMiss(cb.camera, pixel));
     }
 
     if (GBUFFER_FEATURE_RAYTRACED_RENDER_TARGET && geometryPSRResolverState.renderTargetPath &&
-        geometryPSRResolverState.primarySurface) {
+        geometryPSRResolverState.primaryLightingSlot && !geometryPSRResolverState.independentOptics) {
       const float distance = geometryPSRResolverState.renderTargetScreenDistance;
       vec3 previousScreenPoint;
       const bool valid = projectCameraScreenPoint(geometryPSRResolverState.renderTargetTriangle,
@@ -499,7 +592,7 @@ void geometryPSRResolverVertex(
 
   geometryPSRResolverEvaluateContinuation(
     geometryPSRResolverState, psrType,
-    interaction, material,
+    interaction, material, surface, surfaceInteraction,
     surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
     diffuseLayerWeight, transmissionMedium, penetrateSurface, useReflectionPSRSample, useTransmissionPSRSample, isLastBounce);
 
@@ -540,7 +633,7 @@ void geometryPSRResolverVertex(
     const bool waterOpticalPath = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0 &&
       !renderTargetPath && !geometryPSRResolverState.viewModelOpticalPath &&
       WaterOpticsCurrent[geometryPSRResolverState.pixelCoordinate].y != 0;
-    if (waterOpticalPath)
+    if (waterOpticalPath || geometryPSRResolverState.independentOptics)
     {
       // Diffusion profiles require auxiliary data that is only available for the selected receiver.
       if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting &&
@@ -573,7 +666,7 @@ void geometryPSRResolverVertex(
 
     // Note: directionAltered set to true as PSR will almost always alter the ray direction.
     geometryResolverOutputSurfaceDynamic(
-      geometryPSRResolverState.primarySurface, geometryPSRResolverState.selectedIntegrationSurface,
+      geometryPSRResolverState.primaryLightingSlot, geometryPSRResolverState.selectedIntegrationSurface,
       geometryPSRResolverState.pixelCoordinate,
       geometryPSRResolverState.compactedCoordinate,
       ray, interaction,
@@ -587,7 +680,7 @@ void geometryPSRResolverVertex(
       geometryPSRResolverState.isViewModelSurface || interaction.isViewModel,
       geometryPSRResolverState.viewModelOpticalPath, renderTargetPath, cameraHistoryValid, previousScreenPoint,
       waterOpticalPath, geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.isFirstBounce(),
-      geometryPSRResolverState.refractionScale, background);
+      geometryPSRResolverState.refractionScale, background, geometryPSRResolverState.independentOptics);
 
     storeGBufferRadiance(geometryPSRResolverState.pixelCoordinate, geometryPSRResolverState.radiance);
   }
@@ -599,7 +692,7 @@ void geometryPSRResolverVertex(
 
   // If this is the last bounce, ignore translucent geometry (e.g. glass)
   // so that we don't end up with a translucent surface in the G-buffer.
-  if (isLastBounce)
+  if (isLastBounce && !geometryPSRResolverState.independentOptics)
   {
     geometryPSRResolverState.rayMask &= ~OBJECT_MASK_TRANSLUCENT;
   }
@@ -639,7 +732,7 @@ bool loadInitialPSRData(ivec2 pixelCoordinate, bool isTransmissionPSR, out Initi
   {
     // The last lobe to read the continuation replaces it with the depth of the PSR surface it started from.
     // See geometryResolverStorePSRContinuation.
-    if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off &&
+    if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off && !initial.geometryFlags.independentOpticalReceiver &&
         (isTransmissionPSR || !initial.geometryFlags.performPSTR))
     {
       const VirtualHitProjection projection =
@@ -676,7 +769,7 @@ GeometryPSRResolverState decodeInitialPSRState(InitialPSRData initial, bool isTr
   {
     // Note: performPSTR == true implicitly in this path, always indicate that transmission PSR is the primary surface
     // when it is in use.
-    geometryPSRResolverState.primarySurface = true;
+    geometryPSRResolverState.primaryLightingSlot = true;
 
     // Don't show the player model in transmission PSR unless it's also shown in primary space.
     // Sometimes, the invisible player model clips through a window, and the gun sticking through a window looks wrong.
@@ -689,7 +782,7 @@ GeometryPSRResolverState decodeInitialPSRState(InitialPSRData initial, bool isTr
     // therefore reflection PSR is the primary surface in all cases other than if PSTR is being used. This is done
     // to allow for the transmission side of glass to have higher quality as the primary surface is allowed to use
     // RTXDI.
-    geometryPSRResolverState.primarySurface = !initial.geometryFlags.performPSTR;
+    geometryPSRResolverState.primaryLightingSlot = !initial.geometryFlags.performPSTR;
 
     // Always show the player model in reflections
     geometryPSRResolverState.rayMask |= OBJECT_MASK_ALL_PLAYER_MODEL;
@@ -703,10 +796,26 @@ GeometryPSRResolverState geometryPSRResolverBegin(ivec2 pixelCoordinate, bool is
   GeometryPSRResolverState geometryPSRResolverState = decodeInitialPSRState(initial, isTransmissionPSR);
   geometryPSRResolverState.compactedCoordinate = u16vec2(loadGBufferStoreCoordinate(uvec2(pixelCoordinate)));
   geometryPSRResolverState.bounceIteration = 0;
-  geometryPSRResolverState.coneRadius = geometryResolverLoadPSRConeRadius(uvec2(pixelCoordinate));
+  const bool independent = initial.geometryFlags.independentOpticalReceiver;
+  geometryPSRResolverState.independentOptics = independent;
   float refractionScale;
   bool viewModel;
-  geometryResolverLoadPSRProjectionSeed(uvec2(pixelCoordinate), refractionScale, viewModel);
+  if (independent)
+  {
+    const uint4 interface = OpticalInterfaceData[pixelCoordinate];
+    geometryPSRResolverState.coneRadius = asfloat(interface.x);
+    refractionScale = asfloat(interface.y);
+    viewModel = (interface.w & kOpticalInterfaceViewModel) != 0;
+    const float viewRayZ = cameraPixelCoordinateToDirection(cb.camera, pixelCoordinate, false).viewDirection.z;
+    geometryPSRResolverState.accumulatedHitDistance = PrimaryLinearViewZ[pixelCoordinate] / viewRayZ;
+  }
+  else
+  {
+    geometryPSRResolverState.coneRadius = geometryResolverLoadPSRConeRadius(uvec2(pixelCoordinate));
+    geometryResolverLoadPSRProjectionSeed(uvec2(pixelCoordinate), refractionScale, viewModel);
+    geometryPSRResolverState.accumulatedHitDistance = geometryResolverLoadPSRHitDistance(
+      uvec2(pixelCoordinate), !geometryPSRResolverState.primaryLightingSlot);
+  }
   geometryPSRResolverState.segmentHitDistance = 0.0f;
   geometryPSRResolverState.continueResolving = true;
   geometryPSRResolverState.continuePSRResolving = true;
@@ -716,16 +825,14 @@ GeometryPSRResolverState geometryPSRResolverBegin(ivec2 pixelCoordinate, bool is
   geometryPSRResolverState.pomOpaqueSurfaceEncountered = false;
   geometryPSRResolverState.pomSilhouetteTested = false;
 
-  geometryPSRResolverState.accumulatedHitDistance = geometryResolverLoadPSRHitDistance(
-    uvec2(pixelCoordinate), !geometryPSRResolverState.primarySurface);
   geometryPSRResolverState.apparentHitDistance = geometryPSRResolverState.accumulatedHitDistance;
   geometryPSRResolverState.refractionScale = isTransmissionPSR ? refractionScale : 1.0f;
   geometryPSRResolverState.viewModelOpticalPath = viewModel;
   geometryPSRResolverState.renderTargetScreenDistance = geometryPSRResolverState.accumulatedHitDistance;
 
-  if (geometryPSRResolverState.primarySurface)
+  if (geometryPSRResolverState.primaryLightingSlot)
   {
-    geometryPSRResolverState.useAlternateDisocclusionThreshold = PrimaryDisocclusionThresholdMix[pixelCoordinate] != 0;
+    geometryPSRResolverState.useAlternateDisocclusionThreshold = !independent && PrimaryDisocclusionThresholdMix[pixelCoordinate] != 0;
     geometryPSRResolverState.selectedIntegrationSurface = initial.geometryFlags.primarySelectedIntegrationSurface;
   }
   else
@@ -742,17 +849,21 @@ void geometryPSRResolverEnd(GeometryPSRResolverState geometryPSRResolverState)
 {
   // If this is the surface that will be used for integration, remember its view model flag and portal space.
 
-  if (geometryPSRResolverState.selectedIntegrationSurface)
+  const bool detachedReceiver = geometryPSRResolverState.primaryLightingSlot && geometryPSRResolverState.independentOptics;
+  if (geometryPSRResolverState.selectedIntegrationSurface || detachedReceiver)
   {
     // Rematerialize geometryFlags to reduce live state in the resolve loop
     GeometryFlags geometryFlags = geometryResolverReadFlags(uvec2(geometryPSRResolverState.pixelCoordinate));
 
-    // Update the flags and store
-    geometryFlags.isViewModel = geometryPSRResolverState.isViewModelSurface;
-    geometryFlags.portalSpace = geometryPSRResolverState.portalSpace;
-    geometryFlags.insideMedium = geometryPSRResolverState.mediumState != SURFACE_INDEX_INVALID;
-    geometryFlags.pomOpaqueSurfaceEncountered = geometryPSRResolverState.pomOpaqueSurfaceEncountered;
-    geometryFlags.objectMask = primaryRayMaskToObjectMask(geometryPSRResolverState.rayMask, geometryPSRResolverState.isViewModelSurface);
+    geometryFlags.independentOpticalReceiver = geometryFlags.independentOpticalReceiver || detachedReceiver;
+    if (geometryPSRResolverState.selectedIntegrationSurface)
+    {
+      geometryFlags.isViewModel = geometryPSRResolverState.isViewModelSurface;
+      geometryFlags.portalSpace = geometryPSRResolverState.portalSpace;
+      geometryFlags.insideMedium = geometryPSRResolverState.mediumState != SURFACE_INDEX_INVALID;
+      geometryFlags.pomOpaqueSurfaceEncountered = geometryPSRResolverState.pomOpaqueSurfaceEncountered;
+      geometryFlags.objectMask = primaryRayMaskToObjectMask(geometryPSRResolverState.rayMask, geometryPSRResolverState.isViewModelSurface);
+    }
 
     geometryResolverWriteFlags(geometryFlags, uvec2(geometryPSRResolverState.pixelCoordinate), geometryPSRResolverState.compactedCoordinate);
   }

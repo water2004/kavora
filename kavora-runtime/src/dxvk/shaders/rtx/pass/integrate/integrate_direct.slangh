@@ -102,34 +102,37 @@ void integrate_direct_pass(uvec2 threadIndex)
   const bool missOfSelectedIntegrationSurface =
     isSelectedIntegrationSurfaceGBufferMiss(geometryFlags, primaryGBufferMiss, secondaryGBufferMiss);
 
+  const bool independent = geometryFlags.independentOpticalReceiver;
+  geometryFlags.independentOpticalReceiver = false;
   OpticalDirectMaterial pair = {};
   if (cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting &&
-      geometryFlags.hasSecondarySurface() && !primaryGBufferMiss && !secondaryGBufferMiss &&
+      geometryFlags.hasSecondarySurface() && (independent || (!primaryGBufferMiss && !secondaryGBufferMiss)) &&
       (!cb.enableNrc || !cb.nrcArgs.nrcConstants.radianceCacheDirect || cb.nrcArgs.nrcConstants.enableTerminationHeuristic))
   {
     pair.words = OpticalDirectMaterialData[compactedCoordinate];
   }
-  // The decal pass has consumed its flag. Publish which direct buffers contain samples for this slot.
-  if (geometryFlags.pairedOpticalDirect != pair.complete())
+  // Before writing the sampled lobe, release the flag used by RTXDI.
+  const bool shadeBoth = pair.canShadeBoth(primaryGBufferMiss, secondaryGBufferMiss);
+  if (independent || geometryFlags.pairedOpticalDirect != shadeBoth)
   {
-    geometryFlags.pairedOpticalDirect = pair.complete();
+    geometryFlags.pairedOpticalDirect = shadeBoth;
     geometryFlagsWriteToGBuffer(geometryFlags, ivec2(compactedCoordinate), SharedFlags);
   }
 
-  if (primaryGBufferMiss || (!geometryFlags.primarySelectedIntegrationSurface && !pair.complete()))
+  if (primaryGBufferMiss || (!geometryFlags.primarySelectedIntegrationSurface && !shadeBoth))
   {
     PrimaryDirectDiffuseLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
     PrimaryDirectSpecularLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
   }
 
-  if (secondaryGBufferMiss || (geometryFlags.primarySelectedIntegrationSurface && !pair.complete()))
+  if (secondaryGBufferMiss || (geometryFlags.primarySelectedIntegrationSurface && !shadeBoth))
   {
     SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
     SecondaryCombinedSpecularLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
   }
 
-  // Note: Early out if no more work on the selected integration surface is needed
-  if (missOfSelectedIntegrationSurface)
+  // A missed indirect lobe can still have a finite companion receiving direct light.
+  if (missOfSelectedIntegrationSurface && !shadeBoth)
   {
     return;
   }
@@ -139,7 +142,7 @@ void integrate_direct_pass(uvec2 threadIndex)
   viewRay.spreadAngle = float(float16_t(cb.screenSpacePixelSpreadHalfAngle));
 
   // Shade the companion first. The selected indirect path reuses its GBuffer storage for the ray seed.
-  const uint surfaceCount = pair.complete() ? 2u : 1u;
+  const uint surfaceCount = shadeBoth ? 2u : 1u;
   [loop]
   for (uint index = 0; index < surfaceCount; ++index)
   {
@@ -149,6 +152,10 @@ void integrate_direct_pass(uvec2 threadIndex)
     if (companion)
     {
       endpoint.primarySelectedIntegrationSurface = !geometryFlags.primarySelectedIntegrationSurface;
+      if (endpoint.primarySelectedIntegrationSurface ? primaryGBufferMiss : secondaryGBufferMiss)
+      {
+        continue;
+      }
       endpoint.objectMask = pair.otherObjectMask();
       endpoint.pomOpaqueSurfaceEncountered = cb.pomEnableDirectLighting && pair.otherUsesPom();
       if (endpoint.pomOpaqueSurfaceEncountered)
@@ -156,6 +163,10 @@ void integrate_direct_pass(uvec2 threadIndex)
         const uint slotIndex = linearStorageIndex(compactedCoordinate, cb.camera.resolution.x, cb.sparseRenderingArgs);
         companionCoordinates = OpticalDirectCoordinatesData[slotIndex];
       }
+    }
+    else if (missOfSelectedIntegrationSurface)
+    {
+      continue;
     }
 
     MinimalRayInteraction rayHit;
@@ -187,13 +198,13 @@ void integrate_direct_pass(uvec2 threadIndex)
 #ifdef SHADOW_TERMINATOR_FIX_ALLOWED
     if (cb.shadowTerminatorArgs.enableOffset)
     {
-      surface.shadowTerminatorOffset = pair.complete() && !endpoint.primarySelectedIntegrationSurface
+      surface.shadowTerminatorOffset = shadeBoth && !endpoint.primarySelectedIntegrationSurface
         ? pair.reflectionShadowOffset() : SharedTerminatorFix[pixelCoordinate];
     }
 #endif
     RNG rng = createRNGStream(pixelCoordinate, cb.frameIdx, RNGStream::DirectLighting, uint(companion));
     integrateDirectPath(rng, pixelCoordinate, compactedCoordinate, endpoint,
-      pair.complete() ? 1.0f : selectionPdf, !companion && endpoint.primarySelectedIntegrationSurface,
+      shadeBoth ? 1.0f : selectionPdf, !independent && !companion && endpoint.primarySelectedIntegrationSurface,
       viewRay, rayHit, surface, packedTbn, material, companion, companionCoordinates);
   }
 }

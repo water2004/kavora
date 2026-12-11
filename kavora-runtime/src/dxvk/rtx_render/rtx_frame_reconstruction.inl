@@ -190,7 +190,7 @@ namespace dxvk {
         ctx.takeScreenshot("rrDepthGuide", rtOutput.m_primaryDepthDLSSRR.image(Resources::AccessType::Read));
         const bool optical = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
         if (optical) {
-          ctx.takeScreenshot("rrOpticalGuide", rtOutput.m_rayReconstructionReflectionGuide.image);
+          ctx.takeScreenshot("rrOpticalGuide", rtOutput.m_opticalInterfaceData.image);
           if (env::getEnvVar("KAVORA_OPTICAL_HISTORY_CAPTURE") == "1") {
             const auto frame = ctx.m_device->getCurrentFrameId();
             if (const auto water = ctx.m_common->metaPathtracerGbuffer().waterOpticsCapture(frame)) {
@@ -233,7 +233,7 @@ namespace dxvk {
       .debugView = args.debugView,
       .debugKnob = args.debugKnob,
       .frameIdx = args.frameIdx,
-      .useOpticalGuides = (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0,
+      .useOpticalGuides = args.enableIndependentReflections || (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0,
       .useCameraFogGuide = usesCameraFogGuide(args),
       .sparseRenderingArgs = args.sparseRenderingArgs,
     }, {

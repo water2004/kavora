@@ -274,6 +274,16 @@ bool resolveOpticalGuide(uint2 pixel, uint4 guide)
     return false;
   }
 
+  if (hasIndependentOpticalGuide(guide))
+  {
+    PrimaryAlbedo[pixel] = vec4(unpackOpticalGuideColor(guide.z), 1.0f);
+    PrimarySpecularAlbedo[pixel] = vec4(unpackOpticalGuideColor(guide.w), 0.0f);
+    ResolvedMotion[pixel] = InMotionVector[pixel];
+    DisocclusionMaskOutput[pixel] = cb.enableDisocclusionMaskBlur
+      ? convertBlurredDisocclusionMaskForRRUse(DisocclusionMask[pixel]) : DisocclusionMask[pixel];
+    return true;
+  }
+
   if (hasWaterOpticalGuide(guide))
   {
     const bool hasSurface = (guide.z & kOpticalGuideHasSurface) != 0;
@@ -314,7 +324,8 @@ void main(uint2 threadId : SV_DispatchThreadID)
   const float2 foreground = cb.useCameraFogGuide ? ResolvedMotion[pixelCoordinate] : float2(0);
 
   const uint4 opticalGuide = cb.enableOpticalGuide ? ReflectionGuide[pixelCoordinate] : uint4(0u);
-  if (!hasWaterOpticalGuide(opticalGuide) && cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
+  if (!hasWaterOpticalGuide(opticalGuide) && !hasIndependentOpticalGuide(opticalGuide) &&
+      cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
   {
     // Dense material inputs still need preprocessing for ordinary and non-water PSR hits.
     preprocessInputsForRR(pixelCoordinate);

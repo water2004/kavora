@@ -15,6 +15,13 @@ bool validRRSpecularMotion(float2 motion)
   return all(abs(motion) < kRRSpecularMotionPending);
 }
 
+// The reflected point has no valid correspondence. Send it outside the prior frame
+// through the specular motion input without invalidating the primary surface history.
+float2 rejectedRRSpecularMotion(Camera camera)
+{
+  return float2(-2.0f * camera.resolution.x, 0.0f);
+}
+
 // Extend the primary camera ray by the specular hit distance for a locally planar reflector.
 float2 estimateRRSpecularMotion(Camera camera, uint2 pixel, float viewZ, float hitDistance, float2 primaryMotion)
 {

@@ -41,6 +41,7 @@ import "rtx/utility/cloud_density.slang";
 
 #define USE_32BIT_RAY_DIRECTION 1
 #define RAB_HAS_CURRENT_GBUFFER 1
+#define RAB_REQUIRE_CAMERA_SURFACE_HISTORY 1
 #define SHADOW_TERMINATOR_FIX_ALLOWED 1
 #define RAB_HAS_RTXDI_RESERVOIRS 1
 // Wave-uniform neighbor offsets correlate spatial reuse across a whole wave (16-wide strips) and, combined with
@@ -93,6 +94,11 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
 
   if (!RAB_IsSurfaceValid(surface))
   {
+    if (cb.enableIndependentReflections)
+    {
+      RAB_StoreReservoir(RTXDI_EmptyReservoir(), pixelCoordinate, RTXDI_GetSpatialOutputPage());
+      BSDFFactor[compactedCoordinate] = vec2(1.0f);
+    }
     return;
   }
 

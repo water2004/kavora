@@ -173,7 +173,7 @@ namespace dxvk {
 
     const auto* motionVectorInput = &resources.get<&RaytracingFrame::m_primaryScreenSpaceMotionVector>();
     const auto& resolvedMotion = resources.get<&RaytracingFrame::m_rayReconstructionPrimaryMotion>();
-    const auto& reflectionGuide = resources.get<&RaytracingFrame::m_rayReconstructionReflectionGuide>();
+    const auto& reflectionGuide = resources.get<&RaytracingFrame::m_opticalInterfaceData>();
     const auto& reflectionMotion = resources.get<&RaytracingFrame::m_rayReconstructionSpecularMotion>();
     auto depthInput = &resources.get<&RaytracingFrame::m_primaryDepthDLSSRR>().resource(Resources::AccessType::ReadWrite);
     const bool resolveOpticalGuides = frameConstants.useOpticalGuides;

@@ -327,11 +327,12 @@ void geometryResolverVertex(
   // pomEnablePSR defaults to false, as PSR does not account for POM, and regular bounce rays will currently give a more accurate result.
   const bool pomEnablePSR = cb.pomEnablePSR;
   // Note: Only sample from PSR if either PSRR or PSTR are enabled, the hit is not a separately traced viewmodel, and the surface does not have displacement.
-  const bool samplePSR =
-    (enablePSRR || enablePSTR) &&
-    !raytracedRenderTarget &&
-    !geometryResolverState.decalEncountered &&
+  const bool independentReflections = GBUFFER_FEATURE_PSR_REPLACEMENT && cb.enableIndependentReflections;
+  const bool translucent = material.type == surfaceMaterialTypeTranslucent;
+  const bool canReplaceSurface = !geometryResolverState.decalEncountered &&
     (pomEnablePSR || !geometryResolverState.pomOpaqueSurfaceEncountered);
+  const bool samplePSR = !raytracedRenderTarget &&
+    (((enablePSRR || enablePSTR) && canReplaceSurface) || (independentReflections && translucent));
 
   // Check if the first hit surface is eligible for PSRR or PSTR by sampling it
 
@@ -372,6 +373,9 @@ void geometryResolverVertex(
   float selectedIntegrationSurfacePdf = 1.0f;
   uint transmissionMediumState = geometryResolverState.mediumState;
   bool pstrPenetrateSurface = false;
+#if GBUFFER_FEATURE_INLINE_PSR_SAMPLING
+  bool independentOptics = false;
+#endif
 
   if (samplePSR)
   {
@@ -379,10 +383,17 @@ void geometryResolverVertex(
     if (!push.usePSRPrepare)
     {
       float opticalQuantile = -1.0f;
-      if (material.type == surfaceMaterialTypeTranslucent && hasGBufferSlot(geometryResolverState.compactedCoordinate))
+      if (translucent && hasGBufferSlot(geometryResolverState.compactedCoordinate))
       {
         opticalQuantile = trySampleSparseOpticalQuantile(
           randomState, geometryResolverState.pixelCoordinate, cb.sparseRenderingArgs);
+      }
+      independentOptics = independentReflections && translucent &&
+        (!canReplaceSurface || !enablePSRR || !enablePSTR || geometryResolverState.decalEncountered ||
+         !supportsVirtualOpticalSurface(surface, surfaceInteraction, material));
+      if (independentOptics && opticalQuantile < 0.0f)
+      {
+        opticalQuantile = getNextBlueNoiseQuantile(randomState);
       }
       polymorphicSurfaceMaterialInteractionCalcPSRSample(
         material, randomState, interaction,
@@ -390,12 +401,28 @@ void geometryResolverVertex(
         diffuseLayerWeight, geometryResolverState.reflectionSelectedIntegrationSurface, selectedIntegrationSurfacePdf,
         transmissionMediumState, pstrPenetrateSurface, opticalQuantile);
 
-      geometryResolverState.performPSRR =
-        enablePSRR &&
+      const bool canReflectVirtually = !independentReflections || material.type != surfaceMaterialTypeOpaque ||
+        !surfaceMaterialInteractionReflectionPSRSample.performPSR ||
+        (!geometryResolverState.decalEncountered && supportsVirtualOpticalSurface(surface, surfaceInteraction, material));
+      geometryResolverState.performPSRR = (enablePSRR || independentOptics) && canReflectVirtually &&
         surfaceMaterialInteractionReflectionPSRSample.performPSR;
-      geometryResolverState.performPSTR =
-        enablePSTR &&
+      geometryResolverState.performPSTR = (enablePSTR || independentOptics) &&
         surfaceMaterialInteractionTransmissionPSRSample.performPSR;
+
+      if (independentOptics)
+      {
+        geometryResolverState.performPSRR = geometryResolverState.performPSRR &&
+          any(surfaceMaterialInteractionReflectionPSRSample.attenuation > 0.0f);
+        geometryResolverState.performPSTR = geometryResolverState.performPSTR &&
+          any(surfaceMaterialInteractionTransmissionPSRSample.attenuation > 0.0f);
+        selectedIntegrationSurfacePdf = 1.0f;
+        if (geometryResolverState.hasSecondarySurface() && hasGBufferSlot(geometryResolverState.compactedCoordinate))
+        {
+          geometryResolverState.reflectionSelectedIntegrationSurface = sampleIndependentOpticalPath(opticalQuantile,
+            surfaceMaterialInteractionReflectionPSRSample.attenuation,
+            surfaceMaterialInteractionTransmissionPSRSample.attenuation, selectedIntegrationSurfacePdf);
+        }
+      }
     }
     else
 #endif
@@ -424,6 +451,23 @@ void geometryResolverVertex(
   const vec3 virtualMotion = quaternionTransformVector(geometryResolverState.accumulatedRotation, surfaceInteraction.motion, true);
   const VirtualHitProjection projection =
     projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, geometryResolverState.pixelCoordinate, geometryResolverState.accumulatedHitDistance, virtualMotion);
+
+#if GBUFFER_FEATURE_INLINE_PSR_SAMPLING
+  if (independentOptics && geometryResolverState.performedAnyPSR())
+  {
+    const float3 specular = geometryResolverState.performPSRR
+      ? surfaceMaterialInteractionReflectionPSRSample.attenuation : float3(0);
+    const float eta = geometryResolverState.performPSTR
+      ? surfaceMaterialInteractionTransmissionPSRSample.relativeRefractiveIndex : 1.0f;
+    writeOpticalInterface(geometryResolverState.pixelCoordinate, projection, surface, surfaceInteraction, material,
+      diffuseLayerWeight, specular, geometryResolverState.attenuation, geometryResolverState.accumulatedRotation,
+      geometryResolverState.directionAltered, geometryResolverState.isViewModelSurface, interaction.coneRadius, eta);
+    if (cb.enableDlssNrControlMask)
+    {
+      geometryResolverWriteDlssNrControlMask(geometryResolverState.pixelCoordinate, material);
+    }
+  }
+#endif
 
 #ifdef GBUFFER_FG_GUIDE
   // FG uses the visible interface's geometry for a composite of optical paths.
@@ -521,6 +565,11 @@ void geometryResolverVertex(
     // Reuse the second lobe for the unoccluded background when coverage is partial.
     if (coverage < 1.0f)
     {
+      if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !cb.offlineReferenceAccumulation &&
+          hasGBufferSlot(geometryResolverState.compactedCoordinate))
+      {
+        OpticalDirectMaterialData[geometryResolverState.compactedCoordinate] = OpticalDirectMaterial.initial(false);
+      }
       geometryResolverState.performPSRR = true;
       Ray newRay = rayCreateDirection(
         interaction, surfaceInteraction, ray, ray.direction, true);
@@ -547,14 +596,15 @@ void geometryResolverVertex(
       geometryResolverState.performPSRR, geometryResolverState.performPSTR,
       ray, interaction, surfaceInteraction, geometryResolverState.attenuation, geometryResolverState.accumulatedRotation,
       surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
-      geometryResolverState.mediumState, transmissionMediumState, pstrPenetrateSurface,
+      geometryResolverState.mediumState, transmissionMediumState, pstrPenetrateSurface, independentOptics,
       geometryResolverState.useAlternateDisocclusionThreshold, geometryResolverState.coneRadius);
-    geometryResolverStorePSRContinuation(geometryResolverState.pixelCoordinate, geometryResolverState.compactedCoordinate,
-      geometryResolverState.accumulatedHitDistance, interaction.coneRadius);
-
-    // The actual threshold value will be set when storing gbuffer data for the PSR resolved primary surface.
-    // Right now we just set the flag to carry over alternate threshold being set to the PSR pass.
-    PrimaryDisocclusionThresholdMix[geometryResolverState.pixelCoordinate] = geometryResolverState.useAlternateDisocclusionThreshold;
+    if (!independentOptics)
+    {
+      geometryResolverStorePSRContinuation(geometryResolverState.pixelCoordinate, geometryResolverState.compactedCoordinate,
+        geometryResolverState.accumulatedHitDistance, interaction.coneRadius);
+      // Carry the alternate threshold to the virtual surface's history writer.
+      PrimaryDisocclusionThresholdMix[geometryResolverState.pixelCoordinate] = geometryResolverState.useAlternateDisocclusionThreshold;
+    }
   }
 #endif
 
@@ -607,7 +657,11 @@ void preprocessPrimaryRayState(inout Ray originalCameraRay, inout GeometryResolv
   if (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD)
   {
     WaterEndpointCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
-    RrReflectionGuide[geometryResolverState.pixelCoordinate] = uint4(0);
+  }
+  if (cb.enableIndependentReflections || (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR &&
+      (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD)))
+  {
+    OpticalInterfaceData[geometryResolverState.pixelCoordinate] = uint4(0);
   }
   // Recreate the original primary camera ray
 
@@ -720,7 +774,8 @@ void geometryResolverEnd(GeometryResolverState geometryResolverState)
   // Note: Set by direct lighting integrator later, hardcoded to false here.
   geometryFlags.insideMedium = geometryResolverState.insideMedium;
   geometryFlags.firstSampledLobeIsSpecular = false;
-  geometryFlags.firstSampledLobeUsesDiffuseSignal = false;
+  geometryFlags.independentOpticalReceiver = cb.enableIndependentReflections && geometryResolverState.performedAnyPSR() &&
+    hasIndependentOpticalGuide(OpticalInterfaceData[pixelCoordinate]);
   geometryFlags.performPSTR = geometryResolverState.performPSTR;
   geometryFlags.performPSRR = geometryResolverState.performPSRR;
   geometryFlags.pomOpaqueSurfaceEncountered = geometryResolverState.pomOpaqueSurfaceEncountered;

@@ -349,6 +349,14 @@ RAB_Surface RAB_GetInactiveGBufferSurface(ivec2 pixel)
 {
   RAB_Surface surface = RAB_EmptySurface();
 
+  const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixel, SharedFlagsDense);
+#ifdef RAB_REQUIRE_CAMERA_SURFACE_HISTORY
+  if (geometryFlags.independentOpticalReceiver)
+  {
+    return surface;
+  }
+#endif
+
   const MinimalSurfaceInteraction minimalSurfaceInteraction =
     minimalSurfaceInteractionReadFromGBuffer(pixel, PrimaryWorldPositionWorldTriangleNormalDense);
 
@@ -385,7 +393,6 @@ RAB_Surface RAB_GetInactiveGBufferSurface(ivec2 pixel)
     surface.opaqueSurfaceMaterialInteraction.isotropicRoughness,
     surface.opaqueSurfaceMaterialInteraction.anisotropicRoughness);
 
-  const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixel, SharedFlagsDense);
   surface.portalSpace = geometryFlags.portalSpace;
   surface.isViewModel = geometryFlags.isViewModel;
   surface.objectMask = geometryFlags.objectMask;
@@ -438,6 +445,14 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame, ivec2 compact
   }
 
 #ifdef RAB_HAS_CURRENT_GBUFFER
+  const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(compactedPixel, SharedFlags);
+#ifdef RAB_REQUIRE_CAMERA_SURFACE_HISTORY
+  if (geometryFlags.independentOpticalReceiver)
+  {
+    // The first hit's camera motion cannot transport this receiver's reservoir.
+    return surface;
+  }
+#endif
   // Use a custom version of polymorphicSurfaceMaterialInteractionReadFromGBuffer
   // because a) we don't have the data0 and data1 textures; b) we assume all materials are opaque.
   // The surface is read at the compacted slot, except for the shadow terminator offset and roughness,
@@ -468,7 +483,6 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame, ivec2 compact
   const uint subsurfaceMaterialIndex = getSubsurfaceMaterialIndex(surfaceMaterials[surfaces[primarySurfaceIndex].surfaceMaterialIndex], samplerIndex);
   surface.opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction = subSurfaceMaterialReadHelper(SharedSubsurfaceData[compactedPixel], SharedSubsurfaceDiffusionProfileData[compactedPixel]);
 
-  GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(compactedPixel, SharedFlags);
   surface.portalSpace = geometryFlags.portalSpace;
   surface.isViewModel = geometryFlags.isViewModel;
   surface.objectMask = geometryFlags.objectMask;

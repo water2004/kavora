@@ -167,7 +167,7 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadF
   memory.baseReflectivity = f16vec3(reflectivity.rgb);
   memory.waterContact = reflectivity.a > 0.5f;
   const OpticalDirectMaterial other = { otherOpticalWords };
-  if (other.complete())
+  if (any(otherOpticalWords != 0))
   {
     memory.data0 = other.opaqueData();
     memory.data1 = 0;

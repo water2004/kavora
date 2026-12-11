@@ -37,6 +37,52 @@ import "rtx/pass/gbuffer/gbuffer_motion.slang";
 
 // Writes the per-pixel guides and the selected material's compacted G-buffer slot.
 
+float rejectedRRHistoryMask()
+{
+  return cb.setLogValueForDisocclusionMaskForDLSSRR ? 9.21034037f : 10000.0f;
+}
+
+void writeOpticalInterface(uvec2 pixel, VirtualHitProjection projection, Surface surface, SurfaceInteraction hit,
+  PolymorphicSurfaceMaterialInteraction material, vec3 diffuseWeight, vec3 specularReflectance,
+  vec3 attenuation, vec4 rotation, bool directionAltered, bool viewModel, float coneRadius, float refractionScale)
+{
+  // The camera surface belongs to this interface. Only lighting uses the
+  // subsequently resolved receivers and their compacted material records.
+  PrimaryDepth[pixel] = projection.hardwareDepth();
+  PrimaryLinearViewZ[pixel] = projection.linearViewZ;
+  PrimaryScreenSpaceMotionVector[pixel] = projection.screenSpaceMotion;
+  MotionBlurSurfaceFlags flags;
+  flags.isViewModel = viewModel;
+  flags.isStatic = surface.isStatic;
+  flags.isEmissive = any(material.emissiveRadiance > 0.0f);
+  motionBlurSurfaceFlagsWriteToGBuffer(flags, ivec2(pixel), PrimarySurfaceFlags);
+
+  const float3 specular = scaleGuideSpecularAlbedo(specularReflectance, 0.0f) * rrPathTint(attenuation);
+  const uint pathFlags = viewModel ? kOpticalInterfaceViewModel : 0u;
+  OpticalInterfaceData[pixel] = uint4(asuint(coneRadius), asuint(refractionScale),
+    packOpticalGuideColor(diffuseWeight) | kOpticalGuideHasSurface, packOpticalGuideColor(specular) | pathFlags);
+
+  const bool useRR = GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR;
+  if (useRR)
+  {
+    const vec3 normal = rrVirtualNormal(normalize(vec3(material.shadingNormal)), rotation,
+      directionAltered && cb.enableCalculateVirtualShadingNormals);
+    PrimaryWorldShadingNormalDLSSRR[pixel] = vec4(normal, 0.0f);
+    PrimaryDepthDLSSRR[pixel] = projection.hardwareDepth();
+  }
+  PrimaryDisocclusionThresholdMix[pixel] = projection.cameraHistory < 0 || surface.hasMaterialChanged
+    ? (useRR ? rejectedRRHistoryMask() : 1.0f) : 0.0f;
+  if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+  {
+    PrimaryWorldShadingNormalDense[pixel] = sphereDirectionToSnorm2x16(material.shadingNormal);
+  }
+  if (cb.rawAovMask)
+  {
+    geometryResolverOutputRawAovs(pixel, vec4(hit.position, 1.0f), vec4(hit.textureCoordinates, 0.0f, 1.0f),
+      vec4(hit.triangleNormal, 1.0f));
+  }
+}
+
 // A split optical path owns the specular guide until the reflection is resolved.
 void resolveRRSpecularMotion(uvec2 pixel, bool primarySurface, vec2 motion)
 {
@@ -47,11 +93,18 @@ void resolveRRSpecularMotion(uvec2 pixel, bool primarySurface, vec2 motion)
   }
 }
 
+void recordIndependentWaterReflection(uint2 pixel, WaterOpticalMotion optical)
+{
+  // Reflected coverage is validated without comparing it with transmission.
+  WaterEndpointCurrent[pixel] = uint2(optical.endpoint == 0 ? 0u : optical.endpoint | kWaterGuideDominantBit, 0u);
+  resolveRRSpecularMotion(pixel, false, optical.matched() ? optical.motion : rejectedRRSpecularMotion(cb.camera));
+}
+
 void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throughput)
 {
 #ifdef GBUFFER_PSR
   if (push.psrTransmission && (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) &&
-      hasWaterOpticalGuide(RrReflectionGuide[pixel]))
+      hasWaterOpticalGuide(OpticalInterfaceData[pixel]))
   {
     return;
   }
@@ -83,7 +136,8 @@ void geometryResolverOutputRawAovs(uvec2 pixelCoordinate, vec4 worldPosition, ve
 void geometryResolverOutputMiss<
   let PRIMARY_SURFACE : bool,
   let SELECTED_INTEGRATION_SURFACE : bool>(
-  uvec2 pixelCoordinate, uvec2 compactedCoordinate, bool alphaBlendSurfaceStored = true, float3 cloudMoments = float3(0))
+  uvec2 pixelCoordinate, uvec2 compactedCoordinate, bool alphaBlendSurfaceStored = true,
+  float3 cloudMoments = float3(0), bool preserveCameraSurface = false)
 {
   // Every pixel writes its per-pixel outputs. Only a pixel with a slot also stores a GBuffer.
   const bool storesGBuffer = hasGBufferSlot(compactedCoordinate);
@@ -112,15 +166,16 @@ void geometryResolverOutputMiss<
     {
       motion = calcMotionVectorForRayMiss(cb.camera, pixelCoordinate);
     }
-    PrimaryScreenSpaceMotionVector[pixelCoordinate] = motion;
-    PrimarySurfaceFlags[pixelCoordinate] = 0;
-    PrimaryDisocclusionThresholdMix[pixelCoordinate] = 0;
-    PrimaryDepth[pixelCoordinate] = depth;
+    if (!preserveCameraSurface)
+    {
+      PrimaryScreenSpaceMotionVector[pixelCoordinate] = motion;
+      PrimarySurfaceFlags[pixelCoordinate] = 0;
+      PrimaryDisocclusionThresholdMix[pixelCoordinate] = 0;
+      PrimaryDepth[pixelCoordinate] = depth;
+      geometryResolverOutputRawAovs(pixelCoordinate, vec4(0.0f), vec4(0.0f), vec4(0.0f));
+    }
 
-    // PSR misses clear the initial hit's raw AOV values.
-    geometryResolverOutputRawAovs(pixelCoordinate, vec4(0.0f), vec4(0.0f), vec4(0.0f));
-
-    if (cb.enableDlssNrControlMask)
+    if (cb.enableDlssNrControlMask && !preserveCameraSurface)
     {
       geometryResolverStoreDlssNrControlMask(pixelCoordinate, 1.0f.rrrr);
     }
@@ -129,8 +184,11 @@ void geometryResolverOutputMiss<
     if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR)
     {
       PrimaryPerceptualRoughness[pixelCoordinate] = 0.f;
-      PrimaryDepthDLSSRR[pixelCoordinate] = depth;
-      writeRRSurfaceGuide<true>(pixelCoordinate, vec4(0.0f), vec3(0.0f));
+      if (!preserveCameraSurface)
+      {
+        PrimaryDepthDLSSRR[pixelCoordinate] = depth;
+        writeRRSurfaceGuide<true>(pixelCoordinate, vec4(0.0f), vec3(0.0f));
+      }
     }
 
     if (storesGBuffer)
@@ -140,7 +198,8 @@ void geometryResolverOutputMiss<
       // Note: Always write to stochastic buffers in the primary surface case.
       writeMissToGBuffer(
         pixelCoordinate, pixelCoordinate, compactedCoordinate, true,
-        cb.writePrimaryDenoisingNormal, cb.writePrimaryVirtualMotionVector, cb.primaryDirectNrd.missLinearViewZ,
+        cb.writePrimaryDenoisingNormal, cb.writePrimaryVirtualMotionVector,
+        preserveCameraSurface ? PrimaryLinearViewZ[pixelCoordinate] : cb.primaryDirectNrd.missLinearViewZ,
         PrimaryConeRadius, PrimaryLinearViewZ,
         PrimaryVirtualMotionVector,
         PrimaryVirtualWorldShadingNormalPerceptualRoughness,
@@ -155,7 +214,10 @@ void geometryResolverOutputMiss<
     else
     {
       // These are the per-pixel outputs that writeMissToGBuffer carries.
-      PrimaryLinearViewZ[pixelCoordinate] = cb.primaryDirectNrd.missLinearViewZ;
+      if (!preserveCameraSurface)
+      {
+        PrimaryLinearViewZ[pixelCoordinate] = cb.primaryDirectNrd.missLinearViewZ;
+      }
       aliasedData0.PrimaryWorldPositionWorldTriangleNormal[pixelCoordinate] = asfloat(0x7F800000).xxxx;
     }
 
@@ -183,17 +245,17 @@ void geometryResolverOutputMiss<
 }
 
 void geometryResolverOutputMissDynamic(
-  bool primarySurface, bool selectedIntegrationSurface, uvec2 pixelCoordinate, uvec2 compactedCoordinate)
+  bool primarySurface, bool selectedIntegrationSurface, uvec2 pixelCoordinate, uvec2 compactedCoordinate, bool preserveCameraSurface)
 {
   if (primarySurface)
   {
     if (selectedIntegrationSurface)
     {
-      geometryResolverOutputMiss<true, true>(pixelCoordinate, compactedCoordinate);
+      geometryResolverOutputMiss<true, true>(pixelCoordinate, compactedCoordinate, true, float3(0), preserveCameraSurface);
     }
     else
     {
-      geometryResolverOutputMiss<true, false>(pixelCoordinate, compactedCoordinate);
+      geometryResolverOutputMiss<true, false>(pixelCoordinate, compactedCoordinate, true, float3(0), preserveCameraSurface);
     }
   }
   else
@@ -239,7 +301,7 @@ void geometryResolverOutputSurface<
   uint mediumState, float virtualHitDistance, bool directionAltered,
   vec3 virtualMotion, VirtualHitProjection projection,
   bool useAlternateDisocclusionThreshold, bool isViewModel, bool waterOpticalPath = false, bool decalCandidateSeen = true,
-  bool alphaBlendSurfaceStored = true)
+  bool alphaBlendSurfaceStored = true, bool preserveCameraSurface = false)
 {
   // Every pixel writes its per-pixel outputs. Only a pixel with a slot also stores a GBuffer.
   const bool storesGBuffer = hasGBufferSlot(compactedCoordinate);
@@ -264,12 +326,14 @@ void geometryResolverOutputSurface<
 
   if (PRIMARY_SURFACE)
   {
-    imageStore(PrimaryDepth, pixelCoordinate, projection.hardwareDepth());
-    imageStore(PrimaryLinearViewZ, pixelCoordinate, projection.linearViewZ);
-
-    if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR)
+    if (!preserveCameraSurface)
     {
-      PrimaryDepthDLSSRR[pixelCoordinate] = projection.hardwareDepth();
+      PrimaryDepth[pixelCoordinate] = projection.hardwareDepth();
+      PrimaryLinearViewZ[pixelCoordinate] = projection.linearViewZ;
+      if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR)
+      {
+        PrimaryDepthDLSSRR[pixelCoordinate] = projection.hardwareDepth();
+      }
     }
 
     if (storesGBuffer)
@@ -298,7 +362,10 @@ void geometryResolverOutputSurface<
 
     // Note: May seem overkill to store a bool like this, but the denoiser expects an input unorm texture to lerp between the standard
     // and alternate disocclusion threshold so it must be expanded and stored to a texture like this at some point.
-    imageStore(PrimaryDisocclusionThresholdMix, pixelCoordinate, disocclusionThresholdMix);
+    if (!preserveCameraSurface)
+    {
+      imageStore(PrimaryDisocclusionThresholdMix, pixelCoordinate, disocclusionThresholdMix);
+    }
   }
   else if (storesGBuffer)
   {
@@ -306,7 +373,7 @@ void geometryResolverOutputSurface<
     imageStore(SecondaryHitDistance, compactedCoordinate, virtualHitDistance);
   }
 
-  if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !waterOpticalPath)
+  if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !waterOpticalPath && !preserveCameraSurface)
   {
     const GBufferMemoryPolymorphicSurfaceMaterialInteraction rrMaterial =
       gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
@@ -326,18 +393,15 @@ void geometryResolverOutputSurface<
       imageStore(PrimaryVirtualMotionVector, compactedCoordinate, vec4(virtualMotion, projection.cameraHistory));
     }
 
-    // Write out screen-space motion.
-    PrimaryScreenSpaceMotionVector[pixelCoordinate] = projection.screenSpaceMotion;
-
-    const float luminance = calcBt709Luminance(radiance);
-    const bool isRadianceOutput = luminance > 0.0f;
-
-    // Write out screen-space static bit in surface flags
-    MotionBlurSurfaceFlags motionBlurSurfaceFlags;
-    motionBlurSurfaceFlags.isViewModel = isViewModel;
-    motionBlurSurfaceFlags.isStatic = surface.isStatic;
-    motionBlurSurfaceFlags.isEmissive = isRadianceOutput;
-    motionBlurSurfaceFlagsWriteToGBuffer(motionBlurSurfaceFlags, ivec2(pixelCoordinate), PrimarySurfaceFlags);
+    if (!preserveCameraSurface)
+    {
+      PrimaryScreenSpaceMotionVector[pixelCoordinate] = projection.screenSpaceMotion;
+      MotionBlurSurfaceFlags flags;
+      flags.isViewModel = isViewModel;
+      flags.isStatic = surface.isStatic;
+      flags.isEmissive = calcBt709Luminance(radiance) > 0.0f;
+      motionBlurSurfaceFlagsWriteToGBuffer(flags, ivec2(pixelCoordinate), PrimarySurfaceFlags);
+    }
   }
   else if (storesGBuffer && cb.writeSecondaryDenoisingGuides)
   {
@@ -345,7 +409,7 @@ void geometryResolverOutputSurface<
   }
 
   // Under the compacted GBuffer the albedo guides are built here for every pixel, rather than by prepare RR.
-  if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off && !waterOpticalPath)
+  if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off && !waterOpticalPath && !preserveCameraSurface)
   {
 #ifdef GBUFFER_PSR
     guidesAccumulateAlbedo<PRIMARY_SURFACE>(
@@ -364,7 +428,7 @@ void geometryResolverOutputSurface<
 #endif
   }
 
-  if (PRIMARY_SURFACE && cb.enableDlssNrControlMask)
+  if (PRIMARY_SURFACE && cb.enableDlssNrControlMask && !preserveCameraSurface)
   {
     geometryResolverWriteDlssNrControlMask(pixelCoordinate, polymorphicSurfaceMaterialInteraction);
   }
@@ -387,7 +451,7 @@ void geometryResolverOutputSurface<
   }
 
   // RTXDI's spatial reuse and the Remix API read the primary shading normal at inactive pixels too.
-  if (PRIMARY_SURFACE && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+  if (PRIMARY_SURFACE && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off && !preserveCameraSurface)
   {
     const GBufferMemoryPolymorphicSurfaceMaterialInteraction materialMemory =
       gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
@@ -396,7 +460,7 @@ void geometryResolverOutputSurface<
   }
 
   // Raw AOVs use dense coordinates even when the lighting GBuffer is compacted.
-  if (PRIMARY_SURFACE && cb.rawAovMask) {
+  if (PRIMARY_SURFACE && cb.rawAovMask && !preserveCameraSurface) {
     geometryResolverOutputRawAovs(pixelCoordinate,
       vec4(surfaceInteraction.position, 1.0f), vec4(surfaceInteraction.textureCoordinates, 0.0f, 1.0f),
       vec4(surfaceInteraction.triangleNormal, 1.0f));
@@ -524,7 +588,8 @@ void geometryResolverOutputSurfaceDynamic(
   uint mediumState, float virtualHitDistance, float apparentHitDistance, bool directionAltered,
   bool useAlternateDisocclusionThreshold, bool isViewModel, bool viewModelOpticalPath,
   bool renderTargetPath, bool cameraHistoryValid, vec3 previousScreenPoint, bool waterOpticalPath,
-  bool waterTransmission, bool firstOpticalBounce, float refractionScale, OpticalBackgroundCoverage background)
+  bool waterTransmission, bool firstOpticalBounce, float refractionScale, OpticalBackgroundCoverage background,
+  bool independentOptics)
 {
   // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
   vec3 virtualMotion = quaternionTransformVector(accumulatedRotation, surfaceInteraction.motion, true);
@@ -557,18 +622,9 @@ void geometryResolverOutputSurfaceDynamic(
   }
 
   WaterOpticalMotion optical = {};
-  if (waterOpticalPath)
+  if (waterOpticalPath && (!independentOptics || !waterTransmission))
   {
-    const GBufferMemoryPolymorphicSurfaceMaterialInteraction rrMaterial =
-      gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
-    const float3 normal = rrVirtualNormal(float3(rrMaterial.worldShadingNormal), accumulatedRotation,
-      directionAltered && cb.enableCalculateVirtualShadingNormals);
-    const vec3 baseReflectivity = guideAdjustBaseReflectivity(vec3(rrMaterial.baseReflectivity), guideOpacity(rrMaterial));
-    const vec3 specular = opticalSpecularReflectance(pixelCoordinate, baseReflectivity, rrMaterial.perceptualRoughness, normal);
-    const vec3 diffuse = vec3(rrMaterial.albedo);
     const float covered = 1.0f - background.fraction;
-    const float3 guideThroughput = attenuation / covered;
-    const float3 guideDiffuse = lerp(diffuse, background.albedo, background.fraction);
     // A cutout edge moves with its occluder even when the occluder is black.
     // Use the geometry covering most of this branch's pixel, with the nearer surface owning ties.
     const bool sky = background.fraction > covered;
@@ -583,30 +639,56 @@ void geometryResolverOutputSurfaceDynamic(
     }
     optical.history = solveWaterOpticalMotion(pixelCoordinate, ray.direction, endpoint, waterTransmission, refractionScale,
       firstOpticalBounce, !sky && surface.hasMaterialChanged, optical.motion, optical.endpoint);
-    if (primarySurface && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+    if (independentOptics)
     {
-      // RTXDI rebuilds inactive primary receivers before Prepare RR publishes the combined optical colors.
-      PrimaryAlbedoDLSSRR[pixelCoordinate] = vec4(diffuse, 1.0f);
+      recordIndependentWaterReflection(pixelCoordinate, optical);
     }
-    const float response = calcBt709Luminance(
-      attenuation * (diffuse + specular + polymorphicSurfaceMaterialInteraction.emissiveRadiance) +
-      background.guideThroughput * background.albedo);
-    const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission, primarySurface,
-      guideThroughput, response, guideDepth, optical,
-      sky ? vec4(0.0f) : vec4(normal, rrMaterial.perceptualRoughness), guideDiffuse,
-      covered * scaleGuideSpecularAlbedo(specular, rrMaterial.perceptualRoughness), sky, true);
+    else
+    {
+      const GBufferMemoryPolymorphicSurfaceMaterialInteraction rrMaterial =
+        gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
+      const float3 normal = rrVirtualNormal(float3(rrMaterial.worldShadingNormal), accumulatedRotation,
+        directionAltered && cb.enableCalculateVirtualShadingNormals);
+      const vec3 baseReflectivity = guideAdjustBaseReflectivity(vec3(rrMaterial.baseReflectivity), guideOpacity(rrMaterial));
+      const vec3 specular = opticalSpecularReflectance(pixelCoordinate, baseReflectivity, rrMaterial.perceptualRoughness, normal);
+      const vec3 diffuse = vec3(rrMaterial.albedo);
+      const float3 guideThroughput = attenuation / covered;
+      const float3 guideDiffuse = lerp(diffuse, background.albedo, background.fraction);
+      if (primarySurface && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+      {
+        // RTXDI rebuilds inactive primary receivers before Prepare RR publishes the combined optical colors.
+        PrimaryAlbedoDLSSRR[pixelCoordinate] = vec4(diffuse, 1.0f);
+      }
+      const float response = calcBt709Luminance(
+        attenuation * (diffuse + specular + polymorphicSurfaceMaterialInteraction.emissiveRadiance) +
+        background.guideThroughput * background.albedo);
+      const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission, primarySurface,
+        guideThroughput, response, guideDepth, optical,
+        sky ? vec4(0.0f) : vec4(normal, rrMaterial.perceptualRoughness), guideDiffuse,
+        covered * scaleGuideSpecularAlbedo(specular, rrMaterial.perceptualRoughness), sky, true);
 
-    if (!sky && optical.matched())
-    {
-      projection.screenSpaceMotion = optical.motion;
-    }
-    if (dominant && !waterOpticalHistoryVisible(optical.history))
-    {
-      useAlternateDisocclusionThreshold = true;
+      if (!sky && optical.matched())
+      {
+        projection.screenSpaceMotion = optical.motion;
+      }
+      if (dominant && !waterOpticalHistoryVisible(optical.history))
+      {
+        useAlternateDisocclusionThreshold = true;
+      }
     }
   }
-  resolveRRSpecularMotion(pixelCoordinate, primarySurface, waterOpticalPath && !optical.matched()
-    ? float2(-2.0f * cb.camera.resolution.x, 0.0f) : projection.screenSpaceMotion);
+  else if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && independentOptics && !waterTransmission)
+  {
+    // Use the virtual tangent plane for a single interface that has no optical history solver.
+    const bool valid = firstOpticalBounce && !surface.hasMaterialChanged;
+    resolveRRSpecularMotion(pixelCoordinate, false, valid ? projection.screenSpaceMotion : rejectedRRSpecularMotion(cb.camera));
+  }
+  if (!independentOptics)
+  {
+    resolveRRSpecularMotion(pixelCoordinate, primarySurface, waterOpticalPath && !optical.matched()
+      ? rejectedRRSpecularMotion(cb.camera) : projection.screenSpaceMotion);
+  }
+  const bool preserveCameraSurface = independentOptics;
 
   if (primarySurface)
   {
@@ -617,7 +699,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
+        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath, true, true, preserveCameraSurface);
     }
     else
     {
@@ -626,7 +708,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
+        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath, true, true, preserveCameraSurface);
     }
   }
   else
@@ -638,7 +720,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
+        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath, true, true, preserveCameraSurface);
     }
     else
     {
@@ -647,7 +729,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
+        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath, true, true, preserveCameraSurface);
     }
   }
 }
