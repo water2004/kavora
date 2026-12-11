@@ -13,36 +13,83 @@ import "rtx/concept/surface_material/opaque_bsdf.slang";
 import "rtx/concept/surface_material/optical_direct_material.slang";
 import "rtx/utility/quaternion.slang";
 
-// A virtual hit represents one local planar map. Reject normal maps even when the
-// value sampled at this pixel happens to agree with the geometric normal.
-bool supportsVirtualOpticalSurface(Surface surface, SurfaceInteraction interaction,
+import "rtx/utility/atlas_coordinates.slang";
+
+// Atlas channels are shared by flat and detailed sprites. Check the local
+// texture footprint at base resolution so an averaged normal cannot hide relief.
+[noinline]
+bool flatOpticalAtlasFootprint(SurfaceInteraction hit, uint16_t textureIndex, bool height)
+{
+  const float4 bounds = hit.textureCoordinateBounds;
+  if (!all(isfinite(bounds)) || !all(bounds.zw > bounds.xy))
+  {
+    return false;
+  }
+  uint width, rows;
+  textures[nonuniformEXT(uint(textureIndex))].GetDimensions(width, rows);
+  const float2 size = float2(width, rows);
+  const AtlasSampleRegion tile = atlasSampleRegionCreate(bounds, size, 0.0f, true);
+  const float2 extent = max(0.5f * (abs(hit.textureGradientX) + abs(hit.textureGradientY)), rcp(size));
+  if (!all(isfinite(extent)))
+  {
+    return false;
+  }
+  [loop]
+  for (uint i = 0u; i < 5u; ++i)
+  {
+    const float2 signOffset = i == 0u ? float2(0) :
+      float2((i - 1u) & 1u, (i - 1u) >> 1u) * 2.0f - 1.0f;
+    const int2 texel = int2(tile.wrap(hit.textureCoordinates + signOffset * extent) * size);
+    const float2 value = textures[nonuniformEXT(uint(textureIndex))].Load(int3(texel, 0)).xy;
+    // Unsigned octahedral zero is quantized to 127 or 128 in an 8-bit normal.
+    if (height ? value.x != 1.0f : any(abs(value * 2.0f - 1.0f) > 1.001f / 255.0f))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool supportsVirtualOpticalSurface(Surface surface, SurfaceInteraction hit,
   PolymorphicSurfaceMaterialInteraction material)
 {
   const float3 normal = normalize(float3(material.shadingNormal));
-  const float3 deviation = cross(normal, interaction.triangleNormal);
-  // Four half-precision unit-vector quantization steps, including normalization.
-  const float angularTolerance = 4.0f / 1024.0f;
-  if (!surface.isStatic || !(dot(deviation, deviation) <= angularTolerance * angularTolerance))
+  const float3 deviation = cross(normal, hit.triangleNormal);
+  // Allow the 8-bit normal's neutral encoding and half-precision basis quantization.
+  const float angularTolerance = sqrt(2.0f) / 255.0f + 4.0f / 1024.0f;
+  if (!surface.isStatic || surface.isAnimatedWater || surface.spriteSheetFPS != 0 ||
+      !(dot(deviation, deviation) <= angularTolerance * angularTolerance))
   {
     return false;
   }
 
+  uint16_t normalTextureIndex = BINDING_INDEX_INVALID;
   if (material.type == surfaceMaterialTypeTranslucent)
   {
     const TranslucentSurfaceMaterial source = translucentSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex]);
-    return !material.isAnimatedWater && source.normalTextureIndex == BINDING_INDEX_INVALID &&
-      !(source.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_USE_DIFFUSE_LAYER);
+    const TranslucentSurfaceMaterialInteraction bsdf = translucentSurfaceMaterialInteractionCreate(material);
+    if (material.isAnimatedWater || bsdf.diffuseOpacity > 0.0f)
+    {
+      return false;
+    }
+    normalTextureIndex = source.normalTextureIndex;
   }
-
-  if (material.type == surfaceMaterialTypeOpaque)
+  else if (material.type == surfaceMaterialTypeOpaque)
   {
     const OpaqueSurfaceMaterial source = opaqueSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex]);
     const OpaqueSurfaceMaterialInteraction bsdf = opaqueSurfaceMaterialInteractionCreate(material);
-    return source.normalTextureIndex == BINDING_INDEX_INVALID && !source.hasValidDisplacement() &&
-      bsdf.opacity >= 1.0f && all(bsdf.anisotropicRoughness < kMaxDiracReflectionRoughness);
+    if (bsdf.opacity < 1.0f || any(bsdf.anisotropicRoughness >= kMaxDiracReflectionRoughness))
+    {
+      return false;
+    }
+    if (cb.pomMode != DisplacementMode::Off && source.hasValidDisplacement() &&
+        (source.displaceOut != 0.0f || !flatOpticalAtlasFootprint(hit, source.heightTextureIndex, true)))
+    {
+      return false;
+    }
+    normalTextureIndex = source.normalTextureIndex;
   }
-
-  return true;
+  return normalTextureIndex == BINDING_INDEX_INVALID || flatOpticalAtlasFootprint(hit, normalTextureIndex, false);
 }
 
 // Allocate the indirect sample using tempered, positive transport weights.
