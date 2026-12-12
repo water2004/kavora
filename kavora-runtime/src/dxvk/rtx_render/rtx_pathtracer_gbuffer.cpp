@@ -665,17 +665,16 @@ namespace dxvk {
     static_assert(GBUFFER_PRIMARY_ATMOSPHERE_WORDS == 7);
     static_assert(GBUFFER_PRIMARY_TAIL_WORDS == 7);
     static_assert(GBUFFER_PSR_STATE_WORDS == 18);
-    // At most one water column per pixel. The already allocated PSR fog queue
-    // covers all primary continuations and their simultaneously live water columns.
-    static_assert(GBUFFER_PRIMARY_INTERSECTION_WORDS + GBUFFER_PRIMARY_ATMOSPHERE_WORDS
-      + GBUFFER_PRIMARY_TAIL_WORDS + GBUFFER_HAZE_QUERY_WORDS <= GBUFFER_PSR_STATE_WORDS + GBUFFER_PSR_FOG_QUERY_WORDS);
     const VkDeviceSize pixels = VkDeviceSize(rayDims.width) * rayDims.height;
     const uint32_t hazeStride = hazeColumnStride(volume);
     const VkDeviceSize hazeColumns = VkDeviceSize(util::ceilDivide(rayDims.width, hazeStride)) * util::ceilDivide(rayDims.height, hazeStride);
     const VkDeviceSize atmosphereWords = volume.enable || volume.clouds.enable || volume.air.enable
       ? hazeColumns * GBUFFER_HAZE_COLUMN_WORDS : 0;
+    // Air columns expire before primary continuations. Water queries remain live
+    // after the continuation slab, even when primary-only lighting skips PSR fog.
+    const VkDeviceSize waterWords = volume.waterScatters ? hazeColumns * GBUFFER_HAZE_QUERY_WORDS : 0;
     const VkDeviceSize primaryWords = pixels * (GBUFFER_PRIMARY_INTERSECTION_WORDS + GBUFFER_PRIMARY_ATMOSPHERE_WORDS)
-      + std::max(pixels * GBUFFER_PRIMARY_TAIL_WORDS, atmosphereWords);
+      + std::max(pixels * GBUFFER_PRIMARY_TAIL_WORDS + waterWords, atmosphereWords);
     const VkDeviceSize psrWords = pixels * (GBUFFER_PSR_STATE_WORDS
       + (usesPsrFogQueries(volume) ? GBUFFER_PSR_FOG_QUERY_WORDS : 0));
     ensurePathBuffer(m_pathStorage, std::max(psrWords, primaryWords) * sizeof(uint32_t),
