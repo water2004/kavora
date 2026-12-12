@@ -294,6 +294,29 @@ struct CoveredColumn<let Mode : uint> : IAirLightVisibility
   static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 };
 
+// Resolve all far intervals as unknown. Let the host supply the same
+// visibility as the polar atlas at the sampled point.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cameraFogOverlap(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 span = Origins[index];
+  const float3 sigma = Directions[index].xyz;
+  AirArgs air = Air;
+  air.worldToKilometers = 0.001f;
+  air.lights[0].directionToLight = float3(0, 0, 1);
+  AtmosphereRay ray = {};
+  ray.direction = float3(1, 0, 0);
+  const float len = span.y - span.x;
+  const BeerBeam beer = { len, sigma, volumeSourceIntegral(sigma, len, exp(-sigma * len)) };
+  FogScatterEstimate estimate = FogScatterEstimate(span.z);
+  const float3 lit = CameraFogBeam.integrate<CoveredColumn<0>>(air, 0, ray, span.x, beer,
+    float3(1), 1.0f, estimate);
+  const FogScatterSample query = estimate.sample();
+  Results[index] = float4(lit + span.w * query.weight, query.distance);
+}
+
 void probeFogColumn<let Mode : uint>(uint index)
 {
   if (index >= Count) return;

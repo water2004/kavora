@@ -565,6 +565,30 @@ def check_camera_fog_slice(probe):
     print("PASS filtered camera shadows against four exhaustive Beer integrals, including partial openings and glass")
 
 
+def check_camera_fog_overlap(probe):
+    # Light space radius equals view distance. The far side always traces,
+    # while the slices integrate clear and opaque taps analytically.
+    limits = np.array([(1, 31), (0, 64), (24, 92), (31, 33), (37, 59), (63, 65), (72, 139)])
+    sigma = np.array([.008, .019, .052])
+    mass = -np.expm1(-np.diff(limits, axis=1) * sigma) / sigma
+    n = 65536
+    image = probe.device.create_texture(type=spy.TextureType.texture_2d_array, format=spy.Format.rg32_float,
+                                        width=256, height=260 + 3 * 256, array_length=2,
+                                        usage=spy.TextureUsage.shader_resource)
+    for lo, hi, visibility in [(-1, -1, 1.), (1, 1, 0.), (-1, 1, .35)]:
+        atlas = np.empty((260 + 3 * 256, 256, 2), np.float32)
+        atlas[:] = lo, hi
+        image.copy_from_numpy(atlas, layer=0)
+        rows = np.column_stack((np.repeat(limits, n, axis=0),
+                                np.tile((np.arange(n) + .5) / n, len(limits)),
+                                np.full(n * len(limits), visibility)))
+        params = np.tile([*sigma, 0.], (len(rows), 1))
+        out = probe.run("cameraFogOverlap", parameters(), rows, params, shadow_depth=image)[:, 0]
+        value = out[:, :3].reshape(len(limits), n, 3).mean(axis=1, dtype=np.float64)
+        np.testing.assert_allclose(value, mass * visibility, rtol=4e-4, atol=4e-6)
+    print("PASS RGB Beer transport across both camera shadow transitions in open air, shadow and glass")
+
+
 def check_fog_shadow_prefix(probe):
     length = 24.
     endpoints = np.array([0, .12, .5, 2.8, 5.2, 7.8, 10, 12.2, 18, 24])
@@ -649,6 +673,7 @@ def main():
     if options.fog_shadow_only:
         return
     check_camera_fog_slice(probe)
+    check_camera_fog_overlap(probe)
     optical = [[8, 8, .5, 0], [8, 8, .5, 0], [8, 0, .5, 0], [8, 8, .5, 0]]
     rays = [[0, 0, 0, 0], [64, 0, 0, 0], [0, 0, 200, 0], [0, 0, 2048, 0]]
     fog = probe.run("fogSky", parameters(), optical, rays)[:, 0]
