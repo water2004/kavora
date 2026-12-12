@@ -82,6 +82,7 @@ public struct OpticalDirectMaterial
   public uint opaqueData() { return words.x & materialDataMask; }
   public uint8_t otherObjectMask() { return uint8_t((words.x >> playerMaskShift) & OBJECT_MASK_ALL_PLAYER_MODEL); }
   public bool otherUsesPom() { return (words.x & companionPom) != 0; }
+  public bool hasReflection() { return (words.x & reflected) != 0; }
   public float reflectionShadowOffset() { return f16tof32(words.y >> 16); }
 
   public void restoreSubsurface(inout PolymorphicSurfaceMaterialInteraction material)

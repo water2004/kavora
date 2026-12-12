@@ -166,13 +166,19 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
   if (cb.neeCacheArgs.enableOnFirstBounce &&
       polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
   {
+    const OpaqueSurfaceMaterialInteraction receiver = opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
     vec3 diffuseLight;
     vec3 specularLight;
     evaluateReceiverEmissiveNee(pixelCoordinate, geometryFlags, primaryRay,
       minimalRayInteraction, minimalSurfaceInteraction,
-      opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction),
+      receiver,
       SharedSurfaceIndex[compactedCoordinate], asfloat(SharedTextureCoord[compactedCoordinate]),
       hasNrcTrainingPath, diffuseLight, specularLight);
+
+    if (!cachedPrimary)
+    {
+      PrimaryBaseReflectivity[compactedCoordinate] = vec4(opaqueSurfaceMaterialGetAdjustedBaseReflectivity(receiver), 0.0f);
+    }
 
     // This pass only visits the selected primary. Undo its selection for the
     // camera even when paired direct lighting is unavailable. Training is local.

@@ -273,7 +273,12 @@ void integrate_direct_pass(uvec2 threadIndex)
       const vec4 reflectivity = vec4(opaqueSurfaceMaterialGetAdjustedBaseReflectivity(opaqueSurfaceMaterialInteractionCreate(material)), 0.0f);
       if (endpoint.primarySelectedIntegrationSurface)
       {
-        PrimaryBaseReflectivity[compactedCoordinate] = reflectivity;
+        // Selected primary receivers can still need the original F0 in
+        // emissive NEE. Only that pass may apply their diffuse opacity floor.
+        if (companion || cachedReceiver || !cb.neeCacheArgs.enable || !cb.neeCacheArgs.enableOnFirstBounce)
+        {
+          PrimaryBaseReflectivity[compactedCoordinate] = reflectivity;
+        }
       }
       else
       {
@@ -289,7 +294,7 @@ void integrate_direct_pass(uvec2 threadIndex)
 #ifdef SHADOW_TERMINATOR_FIX_ALLOWED
     if (cb.shadowTerminatorArgs.enableOffset)
     {
-      surface.shadowTerminatorOffset = shadeBoth && !endpoint.primarySelectedIntegrationSurface
+      surface.shadowTerminatorOffset = pair.hasReflection() && !endpoint.primarySelectedIntegrationSurface
         ? pair.reflectionShadowOffset() : SharedTerminatorFix[pixelCoordinate];
     }
 #endif

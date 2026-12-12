@@ -358,7 +358,7 @@ void integratePathVertex(
     if (isOpaqueMaterial)
     {
       LightSample lightSample;
-      float invSelectionPdf;
+      float invSelectionPdf = 0.0f;
       bool lightSampleValid = false;
       bool isWithinGbuffer = false;
       // Only steal rtxdi sample on rough surfaces with weak specular lobe, otherwise specular highlight will get lost.
@@ -415,7 +415,9 @@ void integratePathVertex(
         pathState.neeCacheCellOffset = NEECache.pointToOffset(surfaceInteraction.position, surfaceInteraction.geometryNormal, jitter);
       }
 
-      if (!isWithinGbuffer)
+      // Detached cameras deliberately publish an empty RTXDI reservoir.
+      // Only fall back when no light was drawn, never reroll a zero contribution.
+      if (lightIdx == kInvalidLightIdx)
       {
         if (NEE_CACHE_ENABLE && cb.neeCacheArgs.enable && cb.neeCacheArgs.enableAnalyticalLight)
         {
