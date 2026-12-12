@@ -436,7 +436,8 @@ void continuePsrPath(__ref GeometryPSRResolverState state, bool hitViewModel, Ra
 void geometryPSRResolverVertex(
   RayHitInfo rayHitInfo, __ref GeometryPSRResolverState geometryPSRResolverState)
 {
-  psrFogPrefix = float3(geometryPSRResolverState.attenuation);
+  const vec3 incomingThroughput = geometryPSRResolverState.attenuation;
+  psrFogPrefix = incomingThroughput;
   uint8_t psrType = geometryPSRResolverState.isTransmissionPSR ? psrTypeTransmission : psrTypeReflection;
 #ifdef RESOLVE_POM_TRANSMISSION_SILHOUETTES
   const bool evaluatePomSilhouette = cb.pomSilhouettesBehindTranslucency &&
@@ -530,7 +531,7 @@ void geometryPSRResolverVertex(
     float3 radiance = 0.0f;
     background.cloudMoments = resolveAtmosphere(behind, ray.direction, floatMax, portalSpaceToVolumeHint(geometryPSRResolverState.portalSpace),
       transmittance, radiance, SURFACE_INDEX_INVALID, ray.spreadAngle, skyFootprint);
-    background.guideThroughput = float3(geometryPSRResolverState.attenuation) *
+    background.guideThroughput = incomingThroughput *
       lerp(transmittance, openThroughput, saturate(background.cloudMoments.y));
     if (!skyFootprint.valid() || !(cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable))
     {
@@ -569,8 +570,8 @@ void geometryPSRResolverVertex(
     background.albedo = waterOpticalSkyAlbedo(ray.direction, boundaryRadiance);
   }
 
-  const vec3 incomingThroughput = geometryPSRResolverState.attenuation;
-  accumulateGBufferSegment(segment, geometryPSRResolverState.radiance, geometryPSRResolverState.attenuation);
+  geometryPSRResolverState.attenuation = accumulateGBufferSegment(
+    segment, geometryPSRResolverState.radiance, incomingThroughput);
 
   // Check if resolving should continue, and if a surface was hit
 
@@ -603,7 +604,7 @@ void geometryPSRResolverVertex(
           {
             // A fully open tap must have the same limit as the open part
             // of a cutout. Throughput already contains interface Fresnel.
-            const float3 skyWeight = lerp(float3(geometryPSRResolverState.attenuation),
+            const float3 skyWeight = lerp(geometryPSRResolverState.attenuation,
               incomingThroughput, saturate(segment.cloudMoments.y));
             recordReflectedResponse(pixel, skyWeight * waterOpticalSkyAlbedo(ray.direction, boundaryRadiance));
           }
@@ -621,7 +622,7 @@ void geometryPSRResolverVertex(
       optical.history = solveWaterOpticalMotion(pixel, ray.direction, endpoint, geometryPSRResolverState.isTransmissionPSR,
         geometryPSRResolverState.refractionScale, geometryPSRResolverState.isFirstBounce(), false, optical.motion, optical.endpoint);
       const float3 sky = waterOpticalSkyAlbedo(ray.direction, boundaryRadiance);
-      const float3 guideThroughput = lerp(float3(geometryPSRResolverState.attenuation),
+      const float3 guideThroughput = lerp(geometryPSRResolverState.attenuation,
         incomingThroughput, saturate(segment.cloudMoments.y));
       const bool dominant = resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.primaryLightingSlot,
         guideThroughput, calcBt709Luminance(guideThroughput * sky), depth, optical, float4(0.0f), sky, float3(0.0f), true, false);
@@ -704,7 +705,7 @@ void geometryPSRResolverVertex(
     if (throughCamera) {
       const OpaqueSurfaceMaterial cameraMaterial = opaqueSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex]);
       const float gain = cameraMaterial.emissiveIntensity > 0.0h ? float(cameraMaterial.emissiveIntensity) : 1.0f;
-      geometryPSRResolverState.attenuation = min(float3(geometryPSRResolverState.attenuation) * gain, 65408.0f);
+      geometryPSRResolverState.attenuation = min(geometryPSRResolverState.attenuation * gain, 65408.0f);
       if (!geometryPSRResolverState.renderTargetPath) {
         geometryPSRResolverState.renderTargetScreenDistance = geometryPSRResolverState.accumulatedHitDistance;
       }

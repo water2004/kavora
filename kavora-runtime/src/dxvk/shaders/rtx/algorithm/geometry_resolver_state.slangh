@@ -267,7 +267,8 @@ struct GeometryPSRResolverState : IBasePayloadState
   uint8_t _rayMask;
   // Zero before shading. The queue increments this before resolving each bounce.
   uint8_t bounceIteration;
-  f16vec3 attenuation;
+  // Keep RGB in FP32 across atmosphere callables. Only the queue record uses FP16.
+  vec3 attenuation;
   u16vec2 _compactedCoordinate;
   uint2 renderTargetTriangle;
   vec2 renderTargetTile;

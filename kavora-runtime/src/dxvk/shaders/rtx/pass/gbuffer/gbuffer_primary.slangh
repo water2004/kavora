@@ -218,7 +218,8 @@ void geometryResolverVertex(
 #endif
   }
 
-  accumulateGBufferSegment(segment, geometryResolverState.radiance, geometryResolverState.attenuation);
+  geometryResolverState.attenuation = f16vec3(accumulateGBufferSegment(
+    segment, geometryResolverState.radiance, geometryResolverState.attenuation));
 
   // Record alpha blend surface when stochastic alpha blend is enabled
   if (GBUFFER_FEATURE_STOCHASTIC_ALPHA && cb.enableStochasticAlphaBlend && stochasticAlpha)

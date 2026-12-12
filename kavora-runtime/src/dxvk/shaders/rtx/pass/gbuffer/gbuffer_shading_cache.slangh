@@ -179,7 +179,7 @@ void updateGBufferHitCaches(
 [ForceInline]
 void shadeGBufferHit(uvec2 pixel, uvec2 slot, vec3 direction, float distance,
   SurfaceInteraction surface, PolymorphicSurfaceMaterialInteraction material, bool selfLit,
-  PortalSpace2BitsType portalSpace, vec3 diffuseLayerWeight, f16vec3 attenuation,
+  PortalSpace2BitsType portalSpace, vec3 diffuseLayerWeight, vec3 attenuation,
   bool shadePhysicalSurface, bool trainCache, __ref RNG randomState, __ref vec3 radiance)
 {
   vec3 surfaceRadiance = vec3(0.0f);
