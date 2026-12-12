@@ -15,8 +15,7 @@ bool validRRSpecularMotion(float2 motion)
   return all(abs(motion) < kRRSpecularMotionPending);
 }
 
-// The reflected point has no valid correspondence. Send it outside the prior frame
-// through the specular motion input without invalidating the primary surface history.
+// The legacy virtual-surface path marks unmatched endpoints out of bounds.
 float2 rejectedRRSpecularMotion(Camera camera)
 {
   return float2(-2.0f * camera.resolution.x, 0.0f);

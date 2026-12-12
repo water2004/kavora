@@ -60,7 +60,7 @@ namespace dxvk {
            << ",\"pixelSamplingRate\":" << args.sparseRenderingArgs.pixelSamplingRate
            << ",\"compactedStorageSquaresPerRow\":" << args.sparseRenderingArgs.compactedStorageSquaresPerRow
            << ",\"compactedStorageCapacity\":" << args.sparseRenderingArgs.compactedStorageCapacity
-           << ",\"attenuationEncoding\":\"" << (args.enableRaytracedRenderTarget ? "RGB9E5" : "R11G11B10_UNORM") << '"'
+           << ",\"attenuationEncoding\":\"" << (usesHdrAttenuation(args) ? "RGB9E5" : "R11G11B10_UNORM") << '"'
            << ",\"enableSeparatedDenoisers\":" << args.enableSeparatedDenoisers
            << ",\"enableRtxdi\":" << args.enableRtxdi << ",\"enableNrc\":" << args.enableNrc
            << ",\"nrcTerminationHeuristic\":" << args.nrcArgs.nrcConstants.enableTerminationHeuristic
@@ -232,7 +232,7 @@ namespace dxvk {
     const auto& args = rtOutput.m_raytraceArgs;
     return rayReconstruction.dispatch(&ctx, ctx.m_execBarriers, DxvkRayReconstruction::DispatchResources(rtOutput), {
       .compositeOutputExtent = rtOutput.m_compositeOutputExtent,
-      .enableRaytracedRenderTarget = args.enableRaytracedRenderTarget,
+      .hdrAttenuation = usesHdrAttenuation(args),
       .debugView = args.debugView,
       .debugKnob = args.debugKnob,
       .frameIdx = args.frameIdx,

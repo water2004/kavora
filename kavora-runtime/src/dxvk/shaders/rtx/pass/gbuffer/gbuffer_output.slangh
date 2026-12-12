@@ -57,7 +57,7 @@ void writeOpticalInterface(uvec2 pixel, VirtualHitProjection projection, Surface
   flags.isEmissive = any(material.emissiveRadiance > 0.0f);
   motionBlurSurfaceFlagsWriteToGBuffer(flags, ivec2(pixel), PrimarySurfaceFlags);
 
-  const float3 specular = scaleGuideSpecularAlbedo(specularReflectance, 0.0f) * rrPathTint(attenuation);
+  const float3 specular = specularReflectance * rrPathTint(attenuation);
   const uint pathFlags = viewModel ? kOpticalInterfaceViewModel : 0u;
   OpticalInterfaceData[pixel] = uint4(asuint(coneRadius), asuint(refractionScale),
     packOpticalGuideColor(diffuseWeight) | kOpticalGuideHasSurface, packOpticalGuideColor(specular) | pathFlags);
@@ -70,7 +70,8 @@ void writeOpticalInterface(uvec2 pixel, VirtualHitProjection projection, Surface
     PrimaryWorldShadingNormalDLSSRR[pixel] = vec4(normal, 0.0f);
     PrimaryDepthDLSSRR[pixel] = projection.hardwareDepth();
   }
-  PrimaryDisocclusionThresholdMix[pixel] = projection.cameraHistory < 0 || surface.hasMaterialChanged
+  const bool discardWater = useRR && cb.invalidateHistoryForAnimatedWater && material.isAnimatedWater;
+  PrimaryDisocclusionThresholdMix[pixel] = projection.cameraHistory < 0 || surface.hasMaterialChanged || discardWater
     ? (useRR ? rejectedRRHistoryMask() : 1.0f) : 0.0f;
   if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
   {
@@ -97,7 +98,10 @@ void recordIndependentWaterReflection(uint2 pixel, WaterOpticalMotion optical)
 {
   // Reflected coverage is validated without comparing it with transmission.
   WaterEndpointCurrent[pixel] = uint2(optical.endpoint == 0 ? 0u : optical.endpoint | kWaterGuideDominantBit, 0u);
-  resolveRRSpecularMotion(pixel, false, optical.matched() ? optical.motion : rejectedRRSpecularMotion(cb.camera));
+  if (optical.matched())
+  {
+    resolveRRSpecularMotion(pixel, false, optical.motion);
+  }
 }
 
 void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throughput)
@@ -308,7 +312,7 @@ void geometryResolverOutputSurface<
 
   // Output Attenuation (Primary/secondary surface coherent)
 
-  const uint encodedAttenuation = packSceneAttenuation(attenuation, cb.enableRaytracedRenderTarget);
+  const uint encodedAttenuation = packSceneAttenuation(attenuation, usesHdrAttenuation(cb));
 
   if (storesGBuffer)
   {
@@ -482,7 +486,8 @@ void geometryResolverOutputSurface<
   }
 
   const bool writeSecondaryShading = SELECTED_INTEGRATION_SURFACE ||
-    (GBUFFER_FEATURE_DLSSRR && waterOpticalPath && cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting);
+    (GBUFFER_FEATURE_DLSSRR && (waterOpticalPath || preserveCameraSurface) && cb.enableDLSSRR &&
+     !cb.offlineReferenceAccumulation && cb.enableDirectLighting);
 
   // Direct lighting can also consume the geometry of the other water endpoint.
 
@@ -680,8 +685,11 @@ void geometryResolverOutputSurfaceDynamic(
   else if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && independentOptics && !waterTransmission)
   {
     // Use the virtual tangent plane for a single interface that has no optical history solver.
-    const bool valid = firstOpticalBounce && !surface.hasMaterialChanged;
-    resolveRRSpecularMotion(pixelCoordinate, false, valid ? projection.screenSpaceMotion : rejectedRRSpecularMotion(cb.camera));
+    const bool valid = firstOpticalBounce && !surface.hasMaterialChanged && projection.cameraHistory >= 0;
+    if (valid)
+    {
+      resolveRRSpecularMotion(pixelCoordinate, false, projection.screenSpaceMotion);
+    }
   }
   if (!independentOptics)
   {

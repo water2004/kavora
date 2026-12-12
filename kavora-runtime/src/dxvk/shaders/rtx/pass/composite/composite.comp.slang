@@ -404,7 +404,7 @@ void applyAlphaBlendForeground(
       }
       const uint2 prefix = AlphaBlendTransport[pixelCoordinate];
       const float3 scattered = unpackSceneAttenuation(prefix.x, true);
-      const float3 transmitted = unpackSceneAttenuation(prefix.y, cb.enableRaytracedRenderTarget);
+      const float3 transmitted = unpackSceneAttenuation(prefix.y, cb.hdrAttenuation);
       alphaBlendOutput = (scattered + transmitted * alphaBlendOutput) * (1.0f - backgroundAlpha);
 
       // No sparse compensation scaling: alphaBlendOutput is already a dense per-pixel signal.
@@ -509,13 +509,13 @@ vec4 compositeResult(
   vec3 secondarySpecularAlbedo = vec3(0);
   if (geometryFlags.secondarySurfaceMask)
   {
-    secondaryAttenuation = unpackSceneAttenuation(imageLoad(SecondaryAttenuation, ivec2(compactedCoordinate)), cb.enableRaytracedRenderTarget);
+    secondaryAttenuation = unpackSceneAttenuation(imageLoad(SecondaryAttenuation, ivec2(compactedCoordinate)), cb.hdrAttenuation);
     secondaryAlbedo = SecondaryAlbedo[compactedCoordinate].xyz;
     secondarySpecularAlbedo = SecondarySpecularAlbedo[compactedCoordinate].xyz;
   }
   if (pixelIsActive)
   {
-    primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], cb.enableRaytracedRenderTarget);
+    primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], cb.hdrAttenuation);
     primaryAlbedo = PrimaryAlbedo[compactedCoordinate].xyz;
     primarySpecularAlbedo = PrimarySpecularAlbedo[compactedCoordinate].xyz;
     perceptualRoughness = PrimaryVirtualWorldNormalPerceptualRoughness[compactedCoordinate].w;

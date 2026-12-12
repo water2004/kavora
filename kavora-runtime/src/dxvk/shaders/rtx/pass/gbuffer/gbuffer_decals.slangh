@@ -345,7 +345,7 @@ void geometryResolverBlendDecalIntoGBuffer(
   const vec3 blendedEmissiveRadiance =
     polymorphicSurfaceMaterialInteractionEvalEmissiveRadiance(blendedPolymorphicSurfaceMaterialInteraction);
   const vec3 emissiveRadianceDelta =
-    (blendedEmissiveRadiance - previousEmissiveRadiance) * unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], cb.enableRaytracedRenderTarget);
+    (blendedEmissiveRadiance - previousEmissiveRadiance) * unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
   if (any(emissiveRadianceDelta != vec3(0.0f)))
   {
     const vec3 radiance = vec3(SharedRadianceRG[pixelCoordinate], SharedRadianceB[pixelCoordinate]) + emissiveRadianceDelta;
@@ -365,7 +365,7 @@ void geometryResolverAddDecalEmissiveChange(
   }
 
   const vec3 surfaceEmissiveRadiance = vec3(unpackFloat4x16(ReflectionPSRData1[pixelCoordinate]).xyz);
-  const vec3 attenuation = unpackSceneAttenuation(ReflectionPSRData2[pixelCoordinate].y, cb.enableRaytracedRenderTarget);
+  const vec3 attenuation = unpackSceneAttenuation(ReflectionPSRData2[pixelCoordinate].y, usesHdrAttenuation(cb));
 
   // decalMaterialInteractionBlend mixes the emissive radiance by the decal's opacity.
   const vec3 blendedEmissiveRadiance =

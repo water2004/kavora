@@ -327,7 +327,7 @@ namespace dxvk {
     const uint32_t frameIdx = ctx->getDevice()->getCurrentFrameId();
 
     CompositeArgs compositeArgs = {};
-    compositeArgs.enableRaytracedRenderTarget = resources.get<&RaytracingFrame::m_raytraceArgs>().enableRaytracedRenderTarget;
+    compositeArgs.hdrAttenuation = usesHdrAttenuation(resources.get<&RaytracingFrame::m_raytraceArgs>());
     compositeArgs.enableSeparatedDenoisers = resources.get<&RaytracingFrame::m_raytraceArgs>().enableSeparatedDenoisers;
 
     // Fill in accumulation args

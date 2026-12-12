@@ -468,10 +468,8 @@ void geometryPSRResolverVertex(
             geometryPSRResolverState.isFirstBounce(), false, optical.motion, optical.endpoint);
           recordIndependentWaterReflection(pixel, optical);
         }
-        else
-        {
-          resolveRRSpecularMotion(pixel, false, rejectedRRSpecularMotion(cb.camera));
-        }
+        // A non-planar interface without a verified optical correspondence
+        // leaves motion pending for the geometric fallback in Composite.
       }
     }
     else if (waterPath)

@@ -198,7 +198,7 @@ namespace dxvk {
       ScopedGpuProfileZone(ctx, "Prepare DLSS");
 
       RayReconstructionArgs constants = { };
-      constants.enableRaytracedRenderTarget = frameConstants.enableRaytracedRenderTarget;
+      constants.hdrAttenuation = frameConstants.hdrAttenuation;
       constants.camera = sceneManager.getCamera().getShaderConstants();
       constants.debugView = frameConstants.debugView;
       constants.debugKnob = frameConstants.debugKnob;

@@ -251,7 +251,7 @@ void preprocessInputsForRR(uint2 pixelCoordinate)
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixelCoordinate, SharedFlags);
   const bool hasSecondary = geometryFlags.hasSecondarySurface();
 
-  const vec3 primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
+  const vec3 primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], cb.hdrAttenuation);
   const float primaryRoughness = PrimaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
   const vec3 primaryTint = rrPathTint(primaryAttenuation);
   vec3 specularGuide = PrimarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(primaryRoughness) * primaryTint;
@@ -261,7 +261,7 @@ void preprocessInputsForRR(uint2 pixelCoordinate)
     const float secondaryRoughness = SecondaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
     specularGuide += rrReflectedAlbedo(SecondaryAlbedo[pixelCoordinate].rgb,
       SecondarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(secondaryRoughness),
-      unpackSceneAttenuation(SecondaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget));
+      unpackSceneAttenuation(SecondaryAttenuation[pixelCoordinate], cb.hdrAttenuation));
   }
 
   PrimarySpecularAlbedo[pixelCoordinate] = vec4(specularGuide, 0.0f);

@@ -396,8 +396,8 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
     const uint4 pair = OpticalReceiverData[compactedCoordinate];
     if (pair.w == kOpticalNrcPending)
     {
-      const float3 transmission = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], cb.enableRaytracedRenderTarget);
-      const float3 reflection = unpackSceneAttenuation(SecondaryAttenuation[compactedCoordinate], cb.enableRaytracedRenderTarget);
+      const float3 transmission = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
+      const float3 reflection = unpackSceneAttenuation(SecondaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
       const float3 transmitted = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[pair.x]);
       const float3 reflected = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[pair.x + 1u]);
       const float3 radiance = transmission * NrcDecodeLogLuvHdr(pair.y) * NrcSanitizeNansInfs(transmitted) +

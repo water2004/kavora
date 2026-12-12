@@ -132,7 +132,7 @@ void geometryPSRPreparePass(ivec2 pixelCoordinate) {
     surfaceInteractionMemory.positionError = PrimaryPositionError[pixelCoordinate];
     minimalSurfaceInteraction = minimalSurfaceInteractionCreate(surfaceInteractionMemory);
 
-    attenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
+    attenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], usesHdrAttenuation(cb));
   }
 
   // Without a diffuse layer the radiance would be stored back unchanged.

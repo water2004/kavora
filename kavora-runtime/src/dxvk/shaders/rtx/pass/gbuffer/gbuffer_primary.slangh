@@ -107,7 +107,7 @@ struct PrimaryMaterialContext : IVertexMaterialContext
     bool pomOpaqueSurfaceEncountered, bool isRaytracedRenderTarget)
   {
 #if GBUFFER_FEATURE_INLINE_PSR_SAMPLING
-    if (GBUFFER_FEATURE_PSR_REPLACEMENT && (cb.enablePSRR || cb.enablePSTR) &&
+    if (GBUFFER_FEATURE_PSR_REPLACEMENT && (cb.enablePSRR || cb.enablePSTR || cb.enableIndependentReflections) &&
         candidateSeen && (cb.pomEnablePSR || !pomOpaqueSurfaceEncountered) &&
         geometryResolverResolvesDecalBeforePSR(isRaytracedRenderTarget))
     {
@@ -232,7 +232,7 @@ void geometryResolverVertex(
     {
       AlphaBlendTransport[geometryResolverState.pixelCoordinate] = uint2(
         packSceneAttenuation(geometryResolverState.radiance, true),
-        packSceneAttenuation(geometryResolverState.attenuation, cb.enableRaytracedRenderTarget));
+        packSceneAttenuation(geometryResolverState.attenuation, usesHdrAttenuation(cb)));
     }
     AlphaBlendGBuffer[geometryResolverState.pixelCoordinate] = alphaBlendSurface.pack(cb.alphaBlendSurfacePackMult);
     geometryResolverState.alphaBlendSurfaceStored = true;
@@ -273,7 +273,7 @@ void geometryResolverVertex(
     // it always will be the selected integrated surface in this case as well.
     if (hasGBufferSlot(geometryResolverState.compactedCoordinate))
     {
-      PrimaryAttenuation[geometryResolverState.compactedCoordinate] = packSceneAttenuation(geometryResolverState.attenuation, cb.enableRaytracedRenderTarget);
+      PrimaryAttenuation[geometryResolverState.compactedCoordinate] = packSceneAttenuation(geometryResolverState.attenuation, usesHdrAttenuation(cb));
     }
 
     geometryResolverOutputMiss<true, true>(geometryResolverState.pixelCoordinate,
@@ -388,8 +388,9 @@ void geometryResolverVertex(
         opticalQuantile = trySampleSparseOpticalQuantile(
           randomState, geometryResolverState.pixelCoordinate, cb.sparseRenderingArgs);
       }
+      const bool inlineDecal = materialContext.resolved && materialContext.decalEncountered;
       independentOptics = independentReflections && translucent &&
-        (!canReplaceSurface || !enablePSRR || !enablePSTR || geometryResolverState.decalEncountered ||
+        (!canReplaceSurface || !enablePSRR || !enablePSTR || inlineDecal ||
          !supportsVirtualOpticalSurface(surface, surfaceInteraction, material));
       if (independentOptics && opticalQuantile < 0.0f)
       {
@@ -403,7 +404,7 @@ void geometryResolverVertex(
 
       const bool canReflectVirtually = !independentReflections || material.type != surfaceMaterialTypeOpaque ||
         !surfaceMaterialInteractionReflectionPSRSample.performPSR ||
-        (!geometryResolverState.decalEncountered && supportsVirtualOpticalSurface(surface, surfaceInteraction, material));
+        (!inlineDecal && supportsVirtualOpticalSurface(surface, surfaceInteraction, material));
       geometryResolverState.performPSRR = (enablePSRR || independentOptics) && canReflectVirtually &&
         surfaceMaterialInteractionReflectionPSRSample.performPSR;
       geometryResolverState.performPSTR = (enablePSTR || independentOptics) &&
@@ -611,7 +612,7 @@ void geometryResolverVertex(
   if (hasGBufferSlot(geometryResolverState.compactedCoordinate) &&
       GBUFFER_FEATURE_INLINE_PSR_SAMPLING && !push.usePSRPrepare && geometryResolverState.performedAnyPSR())
   {
-    PrimaryAttenuation[geometryResolverState.compactedCoordinate] = packSceneAttenuation(geometryResolverState.attenuation, cb.enableRaytracedRenderTarget);
+    PrimaryAttenuation[geometryResolverState.compactedCoordinate] = packSceneAttenuation(geometryResolverState.attenuation, usesHdrAttenuation(cb));
   }
 
   storeGBufferRadiance(geometryResolverState.pixelCoordinate, geometryResolverState.radiance);

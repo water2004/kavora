@@ -76,8 +76,14 @@ public VirtualHitProjection projectVirtualHit(Camera camera, bool forceStaticSce
     const vec3 eyeMotion = cameraGetPreviousWorldPosition(camera) - cameraGetWorldPosition(camera);
     const vec3 previousEyeToHit = rayDirections.worldDirection * virtualHitDistance + (virtualMotion - eyeMotion);
     const vec4 prevClip = mul(camera.prevWorldToProjection, vec4(previousEyeToHit, 0.0f));
-    const vec2 prevNDC = prevClip.w == 0.0f ? vec2(0.0f) : prevClip.xy / prevClip.w;
-    projection.screenSpaceMotion = cameraCalcMotionVectorPixel(camera, ndc, prevNDC);
+    const bool inFront = prevClip.w > 0.0f && all(isfinite(prevClip));
+    projection.screenSpaceMotion = inFront
+      ? cameraCalcMotionVectorPixel(camera, ndc, prevClip.xy / prevClip.w) : vec2(0.0f);
+    if (!inFront || !all(isfinite(projection.screenSpaceMotion)))
+    {
+      projection.cameraHistory = kTemporalHistoryRejected;
+      projection.screenSpaceMotion = vec2(0.0f);
+    }
   }
 
   return projection;

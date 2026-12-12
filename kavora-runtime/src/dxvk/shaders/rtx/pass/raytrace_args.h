@@ -459,6 +459,17 @@ struct RaytraceArgs {
 static_assert(sizeof(RaytraceArgs) % 16 == 0, "RaytraceArgs must preserve constant-buffer alignment");
 #endif
 
+// Nested dielectric paths can carry inverse-probability weights above one.
+#ifdef __cplusplus
+inline bool usesHdrAttenuation(const RaytraceArgs& args) {
+#else
+[ForceInline]
+bool usesHdrAttenuation(ConstantBuffer<RaytraceArgs> args)
+{
+#endif
+  return args.enableRaytracedRenderTarget || args.enableIndependentReflections;
+}
+
 // Participating camera media need scene endpoints for the column pass.
 #ifdef __cplusplus
 inline bool needsPrimaryVolumePrepass(const RaytraceArgs& args) {
