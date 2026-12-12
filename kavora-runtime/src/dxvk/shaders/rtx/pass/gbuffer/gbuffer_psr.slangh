@@ -274,7 +274,7 @@ struct PsrUnorderedResolve : IGBufferUnorderedResolve<GeometryPSRResolverState, 
   }
 };
 
-// Training and camera paths share a ray seed. Never redirect a training pixel.
+// Once a finite receiver has written a training seed, its lobe choice must not change.
 #if ENABLE_NRC
 bool opticalTrainingPixel(uint2 pixel)
 {
@@ -373,23 +373,23 @@ void storeOpticalReceiver(__ref GeometryPSRResolverState state, RayInteraction i
 [ForceInline]
 void outputPsrMiss(__ref GeometryPSRResolverState state)
 {
-#if ENABLE_NRC
-  // Sky has already supplied its radiance. Give the other real endpoint the
-  // entire continuation when its payload is available, even without a query.
   const uint2 slot = state.compactedCoordinate;
-  if (cb.nrcArgs.opticalQueryLimit != 0 && state.independentOptics && cb.enableDirectLighting &&
-      hasGBufferSlot(slot) && !opticalTrainingPixel(state.pixelCoordinate))
+  if (state.independentOptics && hasGBufferSlot(slot) && !cb.offlineReferenceAccumulation)
   {
     if (!state.primaryLightingSlot)
     {
-      // Reflection missed. Transmission has yet to shade or register a hit.
+      // A split reflection has already supplied the complete sky term.
+      // Transmission has not written a camera or training vertex yet. Its
+      // continuation is now the only random integral, even during warmup.
       GeometryFlags flags = geometryResolverReadFlags(state.pixelCoordinate);
       flags.primarySelectedIntegrationSurface = true;
       geometryResolverWriteFlags(flags, state.pixelCoordinate, slot);
       state.selectedIntegrationSurface = false;
       SharedIntegrationSurfacePdf[slot] = 1.0f;
     }
-    else if (state.isTransmissionPSR && geometryResolverReadFlags(state.pixelCoordinate).hasSecondarySurface())
+#if ENABLE_NRC
+    else if (state.isTransmissionPSR && cb.nrcArgs.opticalQueryLimit != 0 && cb.enableDirectLighting &&
+             geometryResolverReadFlags(state.pixelCoordinate).hasSecondarySurface() && !opticalTrainingPixel(state.pixelCoordinate))
     {
       // Only a supported, uncached reflection saved its complete provisional
       // state. A cached reflection needs no camera continuation at all.
@@ -400,8 +400,8 @@ void outputPsrMiss(__ref GeometryPSRResolverState state)
         SharedIntegrationSurfacePdf[slot] = 1.0f;
       }
     }
-  }
 #endif
+  }
   if (state.selectedIntegrationSurface) {
     updateNrcOnGBufferMiss(state.pixelCoordinate, state.compactedCoordinate);
   }
