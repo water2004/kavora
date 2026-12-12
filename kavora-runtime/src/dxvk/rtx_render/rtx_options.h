@@ -658,7 +658,7 @@ namespace dxvk {
                args.minValue = 0.0f, args.maxValue = 1.0f);
 
     // PSR Options
-    RTX_OPTION_ENV("rtx.experimental", bool, independentReflections, false, "RTX_INDEPENDENT_REFLECTIONS",
+    RTX_OPTION_ENV("rtx.experimental", bool, independentReflections, true, "RTX_INDEPENDENT_REFLECTIONS",
       "Use the first optical interface for Ray Reconstruction guides on non-planar and mixed materials, and integrate their reflection and transmission separately.");
 
     RTX_OPTION("rtx", bool, enablePSRR, true,
