@@ -599,6 +599,14 @@ void geometryPSRResolverVertex(
           optical.history = solveWaterOpticalMotion(pixel, ray.direction, endpoint, false, 1.0f,
             geometryPSRResolverState.isFirstBounce(), false, optical.motion, optical.endpoint);
           recordIndependentWaterReflection(pixel, optical);
+          if (geometryPSRResolverState.isFirstBounce())
+          {
+            // A fully open tap must have the same limit as the open part
+            // of a cutout. Throughput already contains interface Fresnel.
+            const float3 skyWeight = lerp(float3(geometryPSRResolverState.attenuation),
+              incomingThroughput, saturate(segment.cloudMoments.y));
+            recordReflectedResponse(pixel, skyWeight * waterOpticalSkyAlbedo(ray.direction, boundaryRadiance));
+          }
         }
         // A non-planar interface without a verified optical correspondence
         // leaves motion pending for the geometric fallback in Composite.

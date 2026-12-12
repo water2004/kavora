@@ -589,6 +589,15 @@ WaterOpticalEndpoint waterOpticalBackgroundEndpoint(uint2 pixel, float3 origin, 
   return { direction, direction, kWaterSkyEndpoint, float3(0.0f) };
 }
 
+// Only replace the color. The transmission seed still needs the first
+// interface cone, relative IOR and flags after reflection has completed.
+void recordReflectedResponse(uint2 pixel, float3 response)
+{
+  uint4 guide = OpticalInterfaceData[pixel];
+  guide.w = packOpticalGuideColor(response) | (guide.w & kOpticalInterfaceViewModel);
+  OpticalInterfaceData[pixel] = guide;
+}
+
 // Under unit illumination a clear interface also exposes the receiver's
 // material response. Keep the two physical lobes separate, without substituting
 // either receiver's geometry or feeding sampled lighting into an RR guide.
@@ -603,18 +612,16 @@ void recordOpticalResponse(uint2 pixel, bool transmission, float3 incoming,
   const float3 response = throughput * saturate(float3(receiver.albedo) + reflection) +
     background.guideThroughput * background.albedo;
 
-  // PSRR finishes before PSTR. Neither update changes the interface metadata
-  // (cone, refractive index and flags) needed to launch the second ray.
-  uint4 guide = OpticalInterfaceData[pixel];
   if (transmission)
   {
+    uint4 guide = OpticalInterfaceData[pixel];
     guide.z = packOpticalGuideColor(unpackOpticalGuideColor(guide.z) + response) | kOpticalGuideHasSurface;
+    OpticalInterfaceData[pixel] = guide;
   }
   else
   {
-    guide.w = packOpticalGuideColor(response) | (guide.w & kOpticalInterfaceViewModel);
+    recordReflectedResponse(pixel, response);
   }
-  OpticalInterfaceData[pixel] = guide;
 }
 
 void geometryResolverOutputSurfaceDynamic(
