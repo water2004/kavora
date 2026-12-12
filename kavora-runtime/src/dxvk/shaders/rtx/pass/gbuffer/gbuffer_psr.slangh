@@ -312,7 +312,7 @@ void storeOpticalReceiver(__ref GeometryPSRResolverState state, RayInteraction i
   // Keep the first scatter under water on the real path. Thin glass
   // exiting into air has no active medium and remains eligible.
   const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(material);
-  const bool cacheable = schedule && !(state.isTransmissionPSR && state.mediumState != SURFACE_INDEX_INVALID) &&
+  const bool cacheable = schedule && state.mediumState == SURFACE_INDEX_INVALID &&
     !state.pomOpaqueSurfaceEncountered && !any(material.emissiveRadiance > 0.0f) &&
     !polymorphicSurfaceMaterialInteractionHasSubsurface(material) && opaque.opacity == 1.0f &&
     opaque.thinFilmThickness == 0.0f && all(opaque.anisotropicRoughness >= 0.04f) &&
