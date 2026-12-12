@@ -88,7 +88,8 @@ bool previousOpticalLight(float2 coordinate, uint key, MinimalSurfaceInteraction
   }
   const uint2 cell = uint2(coordinate) >> 1;
   const uint4 sample = OpticalLightPrevious[cell];
-  if (((sample.z ^ key) & 0xfff4u) != 0)
+  const uint matchMask = (key & kOpticalLightTransmission) ? 0xfff4u : 0xfffcu;
+  if (((sample.z ^ key) & matchMask) != 0)
   {
     return false;
   }
@@ -107,13 +108,41 @@ bool previousOpticalLight(float2 coordinate, uint key, MinimalSurfaceInteraction
   return true;
 }
 
-// Both records contain only surface lighting. Visibility along the camera
-// prefix or either optical segment is applied later by the normal composite.
+// Reflected hit positions are not in the previous camera position buffer.
+// Store a 4 m cell in the material key and its local XYZ in 3 x 10 bits.
+// This keeps a 1/256 m step without a second full-resolution position image.
+uint reflectedLightPosition(float3 position, inout uint key)
+{
+  const uint3 coord = asuint(int3(floor(position * (256.0f / cb.metersToWorldUnitScale))));
+  const uint3 tile = coord >> 10;
+  const uint hash = tile.x * 0x9e3779b1u ^ tile.y * 0x85ebca77u ^ tile.z * 0xc2b2ae35u;
+  key = (key ^ ((hash >> 16) & 0xfff0u)) | kOpticalLightReflection;
+  return (coord.x & 1023u) | ((coord.y & 1023u) << 10) | ((coord.z & 1023u) << 20);
+}
+
+bool previousReflectedLight(float2 coordinate, uint key, MinimalSurfaceInteraction target,
+  float radius, out uint4 record)
+{
+  const float3 position = target.position - float3(cb.previousSceneOffset.x, 0, cb.previousSceneOffset.y);
+  const uint local = reflectedLightPosition(position, key);
+  record = OpticalLightPrevious[uint2(coordinate) >> 1];
+  // Compare both the material and the octahedral shading normal. A different
+  // point within the same draw is not evidence of matching shadow visibility.
+  if (((record.z ^ key) & ~3u) != 0u)
+  {
+    return false;
+  }
+  const uint3 shift = uint3(0, 10, 20);
+  const float3 delta = (float3((local.xxx >> shift) & 1023u) -
+                        float3((record.w.xxx >> shift) & 1023u)) * (cb.metersToWorldUnitScale / 256.0f);
+  return dot(delta, delta) <= radius * radius && abs(dot(delta, target.geometryNormal)) < radius * 0.0625f;
+}
+
 struct OpticalLightReuse
 {
-  uint4 incident;
+  uint2 incident;
   uint tag;
-  uint indirect;
+  uint payload;
   bool matched;
 };
 
@@ -147,31 +176,61 @@ OpticalLightReuse opticalLightReuse(uint2 pixel, uint2 slot, GeometryFlags flags
   {
     return result;
   }
-  result.tag = key | opticalQuadIndex(pixel);
   if (!reflection && !transmitted)
   {
+    result.tag = key | opticalQuadIndex(pixel);
     return result;
   }
-  float3 anchor = surface.position;
-  if (transmitted)
-  {
-    const CameraDirections view = cameraPixelCoordinateToDirection(cb.camera, pixel);
-    anchor = cameraGetWorldPosition(cb.camera) + view.worldDirection * (InterfaceViewZ[pixel] / view.viewDirection.z);
-  }
+
+  const float radius = min(2.0f * abs(hit.coneRadius), 0.04f * cb.metersToWorldUnitScale);
   float2 point;
-  if (projectPreviousReceiver(anchor, point))
+  uint4 sample;
+  // Prefer a visible surface lit by RTXDI, even when the reflective
+  // interface was not visible in the previous frame.
+  if (reflection && projectPreviousReceiver(surface.position, point) &&
+      previousOpticalLight(point, key, surface, opaque.shadingNormal, radius, sample))
   {
-    const float radius = min(2.0f * abs(hit.coneRadius), 0.04f * cb.metersToWorldUnitScale);
-    if (transmitted)
-    {
-      point = previousTransmissionPixel(point, surface.position, radius);
-    }
-    uint4 sample;
-    if (previousOpticalLight(point, key, surface, opaque.shadingNormal, radius, sample))
+    result.matched = true;
+    result.incident = sample.xy;
+    return result;
+  }
+
+  const CameraDirections view = cameraPixelCoordinateToDirection(cb.camera, pixel);
+  const float3 anchor = cameraGetWorldPosition(cb.camera) + view.worldDirection * (InterfaceViewZ[pixel] / view.viewDirection.z);
+  const bool projected = projectPreviousReceiver(anchor, point);
+  if (reflection)
+  {
+    // A previous reflection can light a receiver hidden from the camera.
+    // The interface projection only proposes a cell. Validate the receiver.
+    if (projected && radius > 0.0f && previousReflectedLight(point, key, surface, radius, sample))
     {
       result.matched = true;
-      result.incident = sample;
-      result.indirect = sample.w;
+      result.incident = sample.xy;
+    }
+    else if (ownsOpticalLight(pixel))
+    {
+      uint tag = key | opticalQuadIndex(pixel);
+      result.payload = reflectedLightPosition(surface.position, tag);
+      result.tag = tag;
+    }
+    return result;
+  }
+
+  result.tag = key | opticalQuadIndex(pixel);
+  if (projected)
+  {
+    point = previousTransmissionPixel(point, surface.position, radius);
+    if (previousOpticalLight(point, key, surface, opaque.shadingNormal, radius, sample))
+    {
+      // Removing albedo does not remove the angular term of Hammon diffuse.
+      // Require the same angular agreement as for the shading normal.
+      const float3 previousView = snorm2x16ToSphereDirection(sample.y);
+      if (dot(previousView, hit.viewDirection) > 0.998f)
+      {
+        result.matched = true;
+        result.tag |= kOpticalLightMatched;
+        result.payload = sample.w;
+      }
     }
   }
   return result;

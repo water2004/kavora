@@ -36,7 +36,6 @@ import "rtx/concept/camera/camera.slang";
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 #include "rtx/algorithm/integrator_helpers.slangh"
 #include "rtx/external/NRD.slangh"
-import "rtx/algorithm/optical_screen_lighting.slang";
 #include "rtx/algorithm/optical_light_history.slangh"
 
 struct DemodulationData
@@ -618,7 +617,8 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   // Current NRC and path samples are still unscaled here. Demodulate the
   // diffuse lobe with the actual hit albedo. Never feed a blended value
   // back to the next frame or send it to the NRC training path.
-  if (cb.nrcArgs.reuseOpticalLighting && primaryIndirectValid && ownsOpticalLight(pixelCoordinate))
+  if (cb.nrcArgs.reuseOpticalLighting && geometryFlags.pairedOpticalDirect && primaryIndirectValid &&
+      cb.nrcArgs.opticalQueryLimit != 0 && !cb.nrcArgs.nrcConstants.radianceCacheDirect && ownsOpticalLight(pixelCoordinate))
   {
     const uint2 cell = pixelCoordinate >> 1;
     uint4 record = OpticalLightCurrent[cell];
@@ -626,7 +626,7 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
     {
       record.w = colorToRGB9E5(primarySignals.indirectDiffuseInput.xyz / primaryDiffuseAlbedo);
       OpticalLightCurrent[cell] = record;
-      if ((record.z & kOpticalLightMatched) != 0u)
+      if ((record.z & kOpticalLightMatched) == kOpticalLightMatched)
       {
         primarySignals.indirectDiffuseInput.xyz = 0.5f *
           (primarySignals.indirectDiffuseInput.xyz + primaryDiffuseAlbedo * rgb9e5ToColor(record.x));
@@ -713,46 +713,6 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   return primarySignals;
 }
 
-// Donors return before any secondary write in this dispatch. Their light samples
-// contain only visibility and lighting along the shadow ray, in physical units.
-float reuseOpticalDiffuse(uint2 pixel, uint2 slot, inout float3 diffuse)
-{
-  const float packed = SecondaryLinearViewZ[slot];
-  if (packed >= 0.0f)
-  {
-    return 0.0f;
-  }
-  uint2 extent;
-  SecondaryCombinedDiffuseRadiance.GetDimensions(extent.x, extent.y);
-  uint2 donor;
-  const float weight = unpackOpticalDonor(packed, extent.x, donor);
-  if (weight == 0.0f || any(donor >= extent))
-  {
-    return 0.0f;
-  }
-  const GeometryFlags source = geometryFlagsReadFromGBuffer(donor, SharedFlags);
-  if (source.performedAnyPSR() || !source.primarySelectedIntegrationSurface)
-  {
-    return 0.0f;
-  }
-  const float4 incident = SecondaryCombinedDiffuseRadiance[donor];
-  if (incident.w <= 0.0f || !all(isfinite(incident)))
-  {
-    return 0.0f;
-  }
-  const float4 local = OpticalEmissiveDiffuse[pixel];
-  const float3 light = SecondaryCombinedSpecularRadiance[donor].xyz;
-  const float3 normal = signedOctahedralToSphereDirection(snorm2x16ToFloat2x32(SecondaryWorldShadingNormal[slot]));
-  const float3 view = signedOctahedralToSphereDirection(SecondaryViewDirection[slot]);
-  const float3 reused = evaluateOpticalDiffuse(incident.xyz * incident.w, light, view, normal, SecondaryAlbedo[slot].xyz, local.w);
-  if (!all(isfinite(reused)) || !all(isfinite(local)))
-  {
-    return 0.0f;
-  }
-  diffuse = lerp(diffuse, sanitizeRadianceHitDistance(reused + local.xyz, 0.0f).xyz, weight);
-  return weight;
-}
-
 // Combines the secondary (PSR) surface signal and writes it to the secondary radiance buffers.
 // RR consumes the raw signal directly; other upscalers retain NRD front-end preparation.
 SecondaryDemodulationSignals demodulateSecondaryPath(
@@ -788,12 +748,6 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
     secondarySignals.combinedDiffuseInput = SecondaryCombinedDiffuseRadiance[compactedCoordinate];
     secondarySignals.combinedSpecularInput = SecondaryCombinedSpecularRadiance[compactedCoordinate];
     const float fireflyThreshold = cb.secondarySpecularFireflyFilteringThreshold;
-    const bool screenReuse = cb.nrcArgs.reuseOpticalLighting && geometryFlags.pairedOpticalDirect;
-    float reusedWeight = 0.0f;
-    if (screenReuse)
-    {
-      reusedWeight = reuseOpticalDiffuse(pixelCoordinate, compactedCoordinate, secondarySignals.combinedDiffuseInput.xyz);
-    }
 
     // Keep the direct firefly clamp independent of which endpoint received indirect light.
     if (geometryFlags.pairedOpticalDirect)
@@ -841,11 +795,6 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
     {
       secondarySignals.combinedDiffuseOutput = secondarySignals.combinedDiffuseInput;
       secondarySignals.combinedSpecularOutput = secondarySignals.combinedSpecularInput;
-      if (screenReuse)
-      {
-        // RR has no secondary diffuse hit-distance input. Preserve the signed reuse weight for captures.
-        secondarySignals.combinedDiffuseOutput.w = -reusedWeight;
-      }
     }
     else
     {

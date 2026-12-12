@@ -674,7 +674,8 @@ namespace dxvk {
 
     // One unexposed receiver-light sample per 2x2 camera pixels. Only the
     // immediately preceding frame can be read, never the current dispatch.
-    const bool reuseLighting = opticalDirectMaterial.isValid() &&
+    const bool reuseLighting = opticalDirectMaterial.isValid() && RtxOptions::enableDirectLighting() &&
+      !NeuralRadianceCache::NrcOptions::includeDirectLighting() &&
       RtxOptions::independentReflections() && RtxOptions::reuseOpticalLighting();
     const VkExtent3D lightExtent = { (m_downscaledExtent.width + 1) / 2, (m_downscaledExtent.height + 1) / 2, 1 };
     for (auto& lighting : m_raytracingOutput.m_opticalLighting) {

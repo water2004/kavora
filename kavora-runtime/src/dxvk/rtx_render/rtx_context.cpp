@@ -1403,7 +1403,10 @@ namespace dxvk {
       // already reconciled that this frame, so the flag is the condition.
       const bool willNrdDenoise = getResourceManager().areNrdDenoisingGuideResourcesAllocated();
       constants.writeSecondaryDenoisingGuides = willNrdDenoise;
-      constants.nrcArgs.reuseOpticalLighting = getResourceManager().getRaytracingOutput().getCurrentOpticalLighting().isValid() &&
+      // Full-radiance NRC can use screen intersections but has no separate
+      // incident-light samples to publish or consume.
+      constants.nrcArgs.reuseOpticalLighting =
+        (constants.nrcArgs.nrcConstants.radianceCacheDirect || getResourceManager().getRaytracingOutput().getCurrentOpticalLighting().isValid()) &&
         constants.enableIndependentReflections && useRR &&
         constants.enableDirectLighting && !constants.offlineReferenceAccumulation && !willNrdDenoise &&
         RtxOptions::reuseOpticalLighting();

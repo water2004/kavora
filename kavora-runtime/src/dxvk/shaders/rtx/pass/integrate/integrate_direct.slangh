@@ -208,7 +208,8 @@ void integrate_direct_pass(uvec2 threadIndex)
 
   if (secondaryGBufferMiss || (geometryFlags.primarySelectedIntegrationSurface && !shadeBoth))
   {
-    clearSecondaryLighting(compactedCoordinate, geometryFlags, primaryGBufferMiss);
+    SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] = float4(0);
+    SecondaryCombinedSpecularLobeRadianceHitDistance[compactedCoordinate] = float4(0);
   }
 
   // A missed indirect lobe can still have a finite companion receiving direct light.
@@ -218,6 +219,7 @@ void integrate_direct_pass(uvec2 threadIndex)
   }
 
   uint lightingEvents = 0;
+  bool lightPublished = false;
   const float selectionPdf = SharedIntegrationSurfacePdf[compactedCoordinate];
   Ray viewRay = {};
   viewRay.spreadAngle = float(float16_t(cb.screenSpacePixelSpreadHalfAngle));
@@ -278,20 +280,17 @@ void integrate_direct_pass(uvec2 threadIndex)
         !cb.nrcArgs.nrcConstants.radianceCacheDirect)
     {
       const bool ordinary = !geometryFlags.performedAnyPSR() && endpoint.primarySelectedIntegrationSurface;
-      const bool transmitted = endpoint.primarySelectedIntegrationSurface && !companion && !cachedReceiver &&
+      const bool transmitted = !lightPublished && endpoint.primarySelectedIntegrationSurface && !companion && !cachedReceiver &&
         selectionPdf == 1.0f && !trainsAtReceiver;
       if (ordinary || (independent && shadeBoth && (transmitted ||
           (!endpoint.primarySelectedIntegrationSurface && cachedReceiver && (companion || !trainsAtReceiver)))))
       {
         reuse = opticalLightReuse(pixelCoordinate, compactedCoordinate, endpoint, rayHit, surface, material,
           !ordinary && transmitted);
+        // A reflected companion and a transmitted continuation share one
+        // quad record. Only the first eligible producer writes this frame.
+        lightPublished = reuse.tag != 0u;
       }
-    }
-
-    if (cb.nrcArgs.reuseOpticalLighting && shadeBoth && !endpoint.primarySelectedIntegrationSurface)
-    {
-      captureOpticalLightingDonor(compactedCoordinate, rayHit, surface, material, endpoint,
-        independent && !cachedFullRadiance && !reuse.matched);
     }
 
     // Denoising uses the opacity-adjusted reflectivity after the last material read.

@@ -40,25 +40,6 @@
 #include "rtx/algorithm/rtxcr/rtxcr_material.slangh"
 #include "integrator.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
-import "rtx/algorithm/optical_screen_lighting.slang";
-
-void clearSecondaryLighting(uint2 slot, GeometryFlags flags, bool primaryMiss)
-{
-  if (cb.nrcArgs.reuseOpticalLighting)
-  {
-    if (flags.pairedOpticalDirect)
-    {
-      SecondaryLinearViewZ[slot] = 0.0f;
-    }
-    if (!primaryMiss && flags.primarySelectedIntegrationSurface && !flags.performedAnyPSR())
-    {
-      // Ordinary primary hits publish a light sample in these slots after visibility.
-      return;
-    }
-  }
-  SecondaryCombinedDiffuseLobeRadianceHitDistance[slot] = float4(0);
-  SecondaryCombinedSpecularLobeRadianceHitDistance[slot] = float4(0);
-}
 
 bool supportsOpticalLightReuse(GeometryFlags flags, PolymorphicSurfaceMaterialInteraction material)
 {
@@ -78,68 +59,6 @@ bool supportsOpticalLightReuse(GeometryFlags flags, PolymorphicSurfaceMaterialIn
 #include "rtx/algorithm/optical_receiver_lighting.slangh"
 
 // Only immutable primary GBuffer fields are safe to read across lanes during direct integration.
-float projectOpticalLightingDonor(uint2 slot, MinimalRayInteraction hit, MinimalSurfaceInteraction surface,
-  PolymorphicSurfaceMaterialInteraction material)
-{
-  const float3 eyeToHit = surface.position - cameraGetWorldPosition(cb.camera);
-  const float4 clip = mul(cb.camera.translatedWorldToProjectionJittered, float4(eyeToHit, 1.0f));
-  if (!all(isfinite(clip)) || clip.w <= 0.0f || clip.z < 0.0f || clip.z > clip.w || any(abs(clip.xy) >= clip.w))
-  {
-    return 0.0f;
-  }
-  const float2 extent = float2(cb.camera.resolution);
-  const float2 pixel = cameraNDCToScreenUV(cb.camera, clip.xy / clip.w) * extent;
-  if (any(pixel < 0.0f) || any(pixel >= extent))
-  {
-    return 0.0f;
-  }
-  uint2 donor;
-  if (!compactedCoordinateFromPixelIfActive(
-      CompactedPixelIndices, TileActiveCounts, uint2(pixel), cb.sparseRenderingArgs, donor))
-  {
-    return 0.0f;
-  }
-
-  // Zero means miss and a negative cone marks a redirected camera ray.
-  const float cone = PrimaryConeRadius[donor];
-  if (cone <= 0.0f || float(SharedSurfaceIndex[donor] + 1u) != SecondaryLinearViewZ[slot])
-  {
-    return 0.0f;
-  }
-  const MinimalSurfaceInteraction source = minimalSurfaceInteractionReadFromGBuffer(donor, PrimaryWorldPositionWorldTriangleNormal);
-  const float3 delta = source.position - surface.position;
-  const float radius = min(min(cone, hit.coneRadius), 0.04f * cb.metersToWorldUnitScale);
-  if (!all(isfinite(delta)) || radius <= 0.0f || dot(source.geometryNormal, surface.geometryNormal) < 0.999f ||
-      dot(delta, delta) > 2.25f * radius * radius)
-  {
-    return 0.0f;
-  }
-
-  // A surface index can span an atlas. Reject discontinuities within the same draw.
-  const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(material);
-  const float donorRoughness = calcRoughness(PrimaryPerceptualRoughness[uint2(pixel)]);
-  if (abs(donorRoughness - opaque.isotropicRoughness) > 0.06f ||
-      any(abs(PrimaryAlbedo[donor].xyz - opaque.albedo) > 0.125f))
-  {
-    return 0.0f;
-  }
-  const float3 normal = signedOctahedralToSphereDirection(snorm2x16ToFloat2x32(PrimaryWorldShadingNormal[donor]));
-  const float confidence = opticalDonorConfidence(pixel, extent, delta, surface.geometryNormal,
-    dot(normal, opaque.shadingNormal), radius);
-  return packOpticalDonor(linearStorageIndex(donor, cb.camera.resolution.x, cb.sparseRenderingArgs), confidence);
-}
-
-void captureOpticalLightingDonor(uint2 slot, MinimalRayInteraction hit, MinimalSurfaceInteraction surface,
-  PolymorphicSurfaceMaterialInteraction material, GeometryFlags endpoint, bool eligible)
-{
-  float donor = 0.0f;
-  if (eligible && supportsOpticalLightReuse(endpoint, material))
-  {
-    donor = projectOpticalLightingDonor(slot, hit, surface, material);
-  }
-  SecondaryLinearViewZ[slot] = donor;
-}
-
 // From 'Predictable and Targeted Softening of the Shadow Terminator'.
 // Returns a [0,1] weight to smooth the shadow terminator on the diffuse lobe.
 //
@@ -611,11 +530,6 @@ void integrateDirectPath(
   float illuminance = 0;
   float3 incidentRadiance = float3(0);
   float3 incidentDirection = float3(0);
-  const bool publishSample = cb.nrcArgs.reuseOpticalLighting && !geometryFlags.performedAnyPSR() &&
-    geometryFlags.primarySelectedIntegrationSurface;
-  const bool donor = publishSample && evaluateLighting &&
-    supportsOpticalLightReuse(geometryFlags, primaryPolymorphicSurfaceMaterialInteraction);
-
   const bool reuseDirect = reuse.matched && !geometryFlags.primarySelectedIntegrationSurface;
   if (reuseDirect)
   {
@@ -703,35 +617,26 @@ void integrateDirectPath(
     }
   }
 
-  if (reuse.tag != 0u && geometryFlags.primarySelectedIntegrationSurface)
+  if (reuse.tag != 0u)
   {
     const bool transmitted = (reuse.tag & kOpticalLightTransmission) != 0u;
-    const uint direction = any(incidentDirection != 0.0f) ? sphereDirectionToSnorm2x16(incidentDirection) : 0u;
-    const uint tag = reuse.tag | (reuse.matched ? kOpticalLightMatched : 0u);
-    OpticalLightCurrent[pixelCoordinate >> 1] = transmitted
-      ? uint4(reuse.indirect, 0u, tag, 0u)
-      : uint4(colorToRGB9E5(incidentRadiance), direction, tag, 0u);
-    if (reuse.matched)
+    if (transmitted)
     {
-      lightingEvents |= kOpticalReusedIndirect;
+      const uint view = sphereDirectionToSnorm2x16(primaryMinimalRayInteraction.viewDirection);
+      OpticalLightCurrent[pixelCoordinate >> 1] = uint4(reuse.payload, view, reuse.tag, 0u);
+      if (reuse.matched)
+      {
+        lightingEvents |= kOpticalReusedIndirect;
+      }
     }
-  }
-
-  if (publishSample)
-  {
-    if (donor && cb.shadowTerminatorArgs.soften && any(incidentDirection != 0.0f))
+    else
     {
-      incidentRadiance *= softenShadowTerminator(primarySurfaceInteraction.geometryNormal,
-        opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction).shadingNormal, incidentDirection);
+      // Only a fresh visibility test (including a zero estimate) can be
+      // published. Never resubmit yesterday's lighting as a new observation.
+      const uint direction = any(incidentDirection != 0.0f) ? sphereDirectionToSnorm2x16(incidentDirection) : 0u;
+      OpticalLightCurrent[pixelCoordinate >> 1] =
+        uint4(colorToRGB9E5(incidentRadiance), direction, reuse.tag, reuse.payload);
     }
-    // Unused secondary slots serve as a current-frame incident-light cache. A fully
-    // shadowed sample and a failed light selection both represent valid zero estimates.
-    const float peak = max(max(incidentRadiance.x, incidentRadiance.y), incidentRadiance.z);
-    const float scale = max(1.0f, peak / 32768.0f);
-    SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] =
-      donor ? float4(incidentRadiance / scale, scale) : float4(0);
-    SecondaryCombinedSpecularLobeRadianceHitDistance[compactedCoordinate] =
-      donor ? float4(incidentDirection, 0.0f) : float4(0);
   }
 
   vec3 emissiveDiffuse = vec3(0);
@@ -745,15 +650,6 @@ void integrateDirectPath(
       SURFACE_INDEX_INVALID, vec4(0), hasNrcTrainingPath, emissiveDiffuse, emissiveSpecular);
     diffuseLobeRadiance += emissiveDiffuse;
     specularLobeRadiance += emissiveSpecular;
-  }
-
-  if (cb.nrcArgs.reuseOpticalLighting && geometryFlags.pairedOpticalDirect &&
-      !geometryFlags.primarySelectedIntegrationSurface && SecondaryLinearViewZ[compactedCoordinate] < 0.0f)
-  {
-    // Both estimates include the same emissive sample before firefly filtering.
-    // Training still reads the original local lighting before demodulation.
-    OpticalEmissiveDiffuse[pixelCoordinate] = float4(emissiveDiffuse,
-      opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction).isotropicRoughness);
   }
 
   // Output direct lighting radiance information

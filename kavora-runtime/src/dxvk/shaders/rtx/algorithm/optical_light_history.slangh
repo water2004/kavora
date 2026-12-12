@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// A history sample represents a real active primary receiver, never the
-// camera-composited pixel. x = incident RGB9E5, y = oct light direction,
-// z = receiver key and subpixel, w = unmodulated indirect diffuse.
-// Transmitted receivers store a validated prior diffuse estimate in x
-// for this frame's resolve. It is never fed back into w.
+// A record represents one measured surface sample, before camera transport.
+// z encodes material, normal, kind and quad index. For direct illumination
+// xy hold RGB9E5 and light direction; reflected samples also store position
+// in w. For transmitted diffuse, y is the outgoing view, w the fresh estimate,
+// and x the matched estimate used only by the current demodulation pass.
 static const uint kOpticalLightTransmission = 4u;
-static const uint kOpticalLightMatched = 8u;
+static const uint kOpticalLightReflection = 8u;
+static const uint kOpticalLightMatched = 12u; // transmitted with a previous estimate
 
 uint opticalQuadIndex(uint2 pixel)
 {

@@ -51,15 +51,6 @@ Texture2D<float> SecondaryLinearViewZ;
 layout(rgb10_a2, binding = DEMODULATE_BINDING_SECONDARY_ALBEDO_INPUT)
 Texture2D<float4> SecondaryAlbedo;
 
-layout(r32ui, binding = DEMODULATE_BINDING_SECONDARY_WORLD_SHADING_NORMAL_INPUT)
-Texture2D<uint> SecondaryWorldShadingNormal;
-
-layout(rg16_snorm, binding = DEMODULATE_BINDING_SECONDARY_VIEW_DIRECTION_INPUT)
-Texture2D<float2> SecondaryViewDirection;
-
-layout(rgba16f, binding = DEMODULATE_BINDING_OPTICAL_EMISSIVE_DIFFUSE)
-Texture2D<float4> OpticalEmissiveDiffuse;
-
 layout(rgba16f, binding = DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT)
 Texture2D<float4> IndirectRadianceHitDistance;
 
