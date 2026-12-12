@@ -189,6 +189,8 @@ namespace dxvk {
         const bool compacted = rtOutput.m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off;
         ctx.takeScreenshot("rrDiffuseGuide", compacted ? rtOutput.m_primaryAlbedoDLSSRR.image : rtOutput.m_primaryAlbedo.image);
         ctx.takeScreenshot("rrSpecularGuide", compacted ? rtOutput.m_primarySpecularAlbedoDLSSRR.image : rtOutput.m_primarySpecularAlbedo.image(Resources::AccessType::Read));
+        // NGX uses packed roughness in rrNormalGuide.w. The lighting receiver
+        // can be a different material behind an independent interface.
         ctx.takeScreenshot("rrNormalGuide", rtOutput.m_primaryWorldShadingNormalDLSSRR.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrDepthGuide", rtOutput.m_primaryDepthDLSSRR.image(Resources::AccessType::Read));
         const bool optical = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
@@ -213,7 +215,7 @@ namespace dxvk {
         ctx.takeScreenshot("rrDisocclusionMask", DxvkRayReconstruction::disocclusionGuide(
           DxvkRayReconstruction::DispatchResources(rtOutput), optical).image);
         ctx.takeScreenshot("rrSpecularMotionGuide", rtOutput.m_rayReconstructionSpecularMotion.image);
-        ctx.takeScreenshot("rrRoughnessGuide", rtOutput.m_primaryPerceptualRoughness.image);
+        ctx.takeScreenshot("primaryReceiverRoughness", rtOutput.m_primaryPerceptualRoughness.image);
         ctx.takeScreenshot("primaryResolvedDepth", rtOutput.m_primaryDepth.image);
         ctx.takeScreenshot("primaryResolvedMotion", rtOutput.m_primaryScreenSpaceMotionVector.image);
         if (compacted) {
