@@ -20,7 +20,6 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
-#define RAB_HAS_CURRENT_GBUFFER 1
 #pragma once
 
 #include "rtx/pass/integrate/surface_sky_directions.slangh"
