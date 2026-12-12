@@ -527,6 +527,12 @@ struct Surface
     get { return packedFlagGet(data13.z, 1 << 21); }
   }
 
+  // Low bits of the allocation identity, not an index into this frame's tables.
+  property uint instanceTag
+  {
+    get { return data13.z >> 22; }
+  }
+
   property uint tFactor
   {
     get { return data13.y; }

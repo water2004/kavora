@@ -62,7 +62,10 @@ struct OpticalBackgroundCoverage
 
 uint waterSurfaceEndpointKey(Surface surface)
 {
-  uint hash = surface.hashPacked * 0x9e3779b1u ^ surface.surfaceMaterialIndex * 0x85ebca77u;
+  // Material slots are assigned in TLAS order and can all change on a single
+  // insertion. Keep the geometry/instance fingerprint separate from the
+  // material change, depth and footprint checks in solveWaterOpticalMotion.
+  uint hash = surface.hashPacked * 0x9e3779b1u ^ surface.instanceTag * 0x85ebca77u;
   hash ^= hash >> 16;
   hash *= 0x7feb352du;
   return 3 + ((hash ^ (hash >> 15)) % ((1u << (32 - kWaterEndpointDepthBits)) - 3));
