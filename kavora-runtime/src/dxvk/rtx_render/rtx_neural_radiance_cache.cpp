@@ -578,7 +578,7 @@ namespace dxvk {
     return NrcContext::checkIsSupported(device);
   }
 
-  void NeuralRadianceCache::copyNumberOfTrainingRecords(RtxContext& ctx) {
+  void NeuralRadianceCache::copyNumberOfTrainingRecords(RtxContext& ctx, bool allowTraining) {
     const VkDeviceSize elementSize = sizeof(uint32_t);
     const uint32_t frameIdx = m_nrcCtx->device()->getCurrentFrameId();
     const uint32_t entryIdx = frameIdx % kMaxFramesInFlight;
@@ -588,6 +588,7 @@ namespace dxvk {
     ctx.copyBuffer(
       m_numberOfTrainingRecordsStaging, dstOffset,
       m_nrcCtx->getBuffer(nrc::BufferIdx::Counter), srcOffset, elementSize);
+    m_opticalTrainingReadback[entryIdx] = m_opticalTrainingEnabled && allowTraining;
   }
 
   bool NeuralRadianceCache::isEnabled() const {
@@ -833,9 +834,12 @@ namespace dxvk {
 
     // Propagate the cache reset, since the runtime queries this after the onFrameBegin calls
     if (hasCacheBeenReset) {
-      m_resetHistory = hasCacheBeenReset;
+      m_resetHistory = true;
+    }
+    m_opticalTrainingEnabled = m_opticalQueriesEnabled && nrcFrameSettings.trainTheCache && nrcFrameSettings.numTrainingIterations != 0;
+    if (hasCacheBeenReset || reinitializeNrcContext) {
       m_opticalTrainingFrames = 0;
-      m_opticalResetFrame = m_nrcCtx->device()->getCurrentFrameId();
+      m_opticalTrainingReadback = {};
     }
 
     if (NrcOptions::clearBuffersOnFrameStart()) {
@@ -890,6 +894,8 @@ namespace dxvk {
   void NeuralRadianceCache::onDeactivation() {
     m_frameReady.store(false, std::memory_order_relaxed);
     m_resetHistory = false;
+    m_opticalTrainingFrames = 0;
+    m_opticalTrainingReadback = {};
     m_numberOfTrainingRecords.store(0, std::memory_order_relaxed);
     m_nrcCtx = nullptr;
     m_numberOfTrainingRecordsStaging = nullptr;
@@ -987,9 +993,16 @@ namespace dxvk {
     const uint32_t frameIdx = m_nrcCtx->device()->getCurrentFrameId();
 
     // Read from the oldest element as it is guaranteed to be written out to by the GPU by now
-    VkDeviceSize offset = (frameIdx % kMaxFramesInFlight) * sizeof(uint32_t);
+    const uint32_t entryIdx = frameIdx % kMaxFramesInFlight;
+    const VkDeviceSize offset = entryIdx * sizeof(uint32_t);
     uint32_t* gpuMappedUint = reinterpret_cast<uint32_t*>(m_numberOfTrainingRecordsStaging->mapPtr(offset));
 
+    // A slot may outlive a cache reset, skipped dispatch or reference frame.
+    // Only the submission that wrote it knows whether the network trained.
+    if (m_opticalTrainingReadback[entryIdx] && *gpuMappedUint != 0 && m_opticalTrainingFrames < kOpticalWarmupFrames) {
+      ++m_opticalTrainingFrames;
+    }
+    m_opticalTrainingReadback[entryIdx] = false;
     m_numberOfTrainingRecords.store(*gpuMappedUint, std::memory_order_relaxed);
 
     *gpuMappedUint = 0;
@@ -1370,13 +1383,7 @@ namespace dxvk {
       }
 
       // NrcCtx::queryAndTrain() generated training records, so query them now
-      copyNumberOfTrainingRecords(ctx);
-      // Training counts are delayed. Ignore the previous network's in-flight readbacks.
-      if (m_opticalQueriesEnabled && m_opticalTrainingFrames < kOpticalWarmupFrames &&
-          m_nrcCtx->device()->getCurrentFrameId() - m_opticalResetFrame >= kMaxFramesInFlight &&
-          frame.get<&RaytracingFrame::m_raytraceArgs>().allowNrcTraining && getNumberOfTrainingRecords() != 0) {
-        ++m_opticalTrainingFrames;
-      }
+      copyNumberOfTrainingRecords(ctx, frame.get<&RaytracingFrame::m_raytraceArgs>().allowNrcTraining);
     }
 
     if (!frame.get<&RaytracingFrame::m_raytraceArgs>().offlineReferenceAccumulation) {
