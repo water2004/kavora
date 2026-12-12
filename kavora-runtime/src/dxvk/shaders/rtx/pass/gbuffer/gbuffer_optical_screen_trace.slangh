@@ -65,15 +65,23 @@ bool traceWaterScreenReflection(uint2 pixel, GeometryPSRResolverState state, out
   {
     return false;
   }
+  float previousDistance = 0.0f;
   if (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_HISTORY)
   {
-    // A previous background reflection predicts a fruitless walk over water.
-    // It only schedules hardware traversal, never supplies this frame's hit.
+    // History only schedules hardware traversal, never supplies this frame's hit.
     const uint previous = WaterEndpointPrevious[pixel].x;
     const uint key = previous >> kWaterEndpointDepthBits;
-    if ((previous & kWaterEndpointBit) && (key == kWaterSkyEndpoint || key == kWaterCloudEndpoint))
+    if (previous & kWaterEndpointBit)
     {
-      return false;
+      if (key == kWaterSkyEndpoint || key == kWaterCloudEndpoint)
+      {
+        return false;
+      }
+      if (key > kWaterCloudEndpoint)
+      {
+        previousDistance = asfloat((previous & (kWaterEndpointDepthMask & ~kWaterEndpointFlags))
+          << (31 - kWaterEndpointDepthBits));
+      }
     }
   }
   const float3 origin = state.origin - cameraGetWorldPosition(cb.camera);
@@ -84,6 +92,18 @@ bool traceWaterScreenReflection(uint2 pixel, GeometryPSRResolverState state, out
     return false;
   }
   const float2 extent = float2(cb.camera.resolution);
+  if (previousDistance > 0.0f && isfinite(previousDistance))
+  {
+    // Project the lower distance bound along the current ray. Eight input
+    // pixels leave room for jitter and wave motion. This margin retained all
+    // observed screen hits in the shore replay while skipping most offscreen walks.
+    const float marginPixels = 8.0f;
+    const float3 predicted = start.xyw + previousDistance * delta.xyw;
+    if (any(abs(predicted.xy) > predicted.z * (1.0f + 2.0f * marginPixels / extent)))
+    {
+      return false;
+    }
+  }
   const float2 ndc = start.xy / start.w;
   const float2 screen = cameraNDCToScreenUV(cb.camera, ndc) * extent;
   const float2 projected = (delta.xy - ndc * delta.w) * float2(0.5f, -0.5f) * extent;
