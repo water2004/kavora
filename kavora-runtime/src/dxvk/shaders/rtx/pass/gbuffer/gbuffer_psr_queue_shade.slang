@@ -75,6 +75,14 @@ struct QueuedPsrResolve : IRayResolveStep<GeometryPSRResolverState, EmptyExtraAr
   static RayHitInfo trace(RayDesc ray, uint flags, uint sbtRecordOffset, float spreadAngle,
     __ref GeometryPSRResolverState state)
   {
+#ifdef PSR_QUEUE_INITIAL
+    // The original resolver advances past a rejected cutout before calling
+    // this step. Subsequent visibility always returns to ordered traversal.
+    if (opticalScreenTraceFlags & kOpticalScreenHit)
+    {
+      opticalScreenTraceFlags |= kOpticalScreenContinued;
+    }
+#endif
     return traceQueuedPSRIntersection(ray, flags, uint(state.rayMask), state.coneRadius, spreadAngle);
   }
 

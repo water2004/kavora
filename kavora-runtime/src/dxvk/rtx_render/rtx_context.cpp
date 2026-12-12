@@ -1407,6 +1407,11 @@ namespace dxvk {
         constants.enableIndependentReflections && useRR &&
         constants.enableDirectLighting && !constants.offlineReferenceAccumulation && !willNrdDenoise &&
         RtxOptions::reuseOpticalLighting();
+      // A screen triangle cannot reproduce hardware opacity micromap subdivision.
+      if (constants.nrcArgs.reuseOpticalLighting && (constants.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) &&
+          !RtxOptions::getEnableOpacityMicromap()) {
+        constants.waterOpticsMode |= GBUFFER_WATER_OPTICS_SCREEN_CUTOUT;
+      }
       constants.writePrimaryDenoisingNormal = willNrdDenoise;
 
       // RTXDI temporal reuse, gradients and the worldMotion debug screenshot also read this guide.

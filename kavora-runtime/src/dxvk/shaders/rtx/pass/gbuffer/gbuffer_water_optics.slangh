@@ -21,22 +21,24 @@ RWTexture2D<uint4> OpticalInterfaceData;
 
 // Primary owns the dense optical screen until PSR begins. Its two images
 // remain immutable through both lobes, including at inactive sparse pixels.
-// A nonzero plane identifies water (normal, plane, surface). A zero plane
-// with positive depth identifies an opaque camera triangle. Zero means
-// untraceable. Previous-frame water history only consumes the water variant.
+// A nonzero plane identifies water (normal, plane, surface). With a zero
+// plane, positive half depth identifies a triangle, negative half depth
+// only bounds free space, and zero is invalid. Previous-frame water history
+// only consumes the water variant.
 struct OpticalScreenSample
 {
   uint2 data;
 
   bool isWater() { return data.y != 0u; }
-  bool isOpaque() { return !isWater() && data.x != 0u; }
-  float depth() { return f16tof32(data.x >> 16); }
+  bool hasTriangle() { return !isWater() && int(data.x) > 0; }
+  float depth() { return f16tof32((data.x >> 16) & 0x7fffu); }
 
-  // The primitive has 16 low bits beside depth and 11 above the surface ID.
-  uint2 triangle(uint2 pixel)
+  // Reserve two bits above the surface and primitive for facing and cutout.
+  uint3 triangle(uint2 pixel)
   {
     const uint id = WaterSurfaceId[pixel];
-    return uint2(id & CUSTOM_INDEX_SURFACE_MASK, ((id >> SURFACE_INDEX_BIT_COUNT) << 16) | (data.x & 0xffffu));
+    const uint upper = (id & 0x3fffffffu) >> SURFACE_INDEX_BIT_COUNT;
+    return uint3(id & CUSTOM_INDEX_SURFACE_MASK, (upper << 16) | (data.x & 0xffffu), id >> 30);
   }
 };
 
@@ -45,17 +47,20 @@ OpticalScreenSample loadOpticalScreen(uint2 pixel)
   return { WaterOpticsCurrent[pixel] };
 }
 
-void storeOpticalScreenTriangle(uint2 pixel, uint surfaceIndex, uint primitiveIndex, float depth)
+void storeOpticalScreenTriangle(uint2 pixel, RayInteraction hit, bool cutout, float depth)
 {
   const uint packedDepth = f32tof16(depth);
-  if (packedDepth > 0u && packedDepth < 0x7c00u && primitiveIndex < (1u << (48 - SURFACE_INDEX_BIT_COUNT)))
+  if (packedDepth > 0u && packedDepth < 0x7c00u && hit.primitiveIndex < (1u << (46 - SURFACE_INDEX_BIT_COUNT)))
   {
-    WaterOpticsCurrent[pixel] = uint2((packedDepth << 16) | (primitiveIndex & 0xffffu), 0u);
-    WaterSurfaceId[pixel] = surfaceIndex | ((primitiveIndex >> 16) << SURFACE_INDEX_BIT_COUNT);
+    WaterOpticsCurrent[pixel] = uint2((packedDepth << 16) | (hit.primitiveIndex & 0xffffu), 0u);
+    WaterSurfaceId[pixel] = hit.surfaceIndex | ((hit.primitiveIndex >> 16) << SURFACE_INDEX_BIT_COUNT)
+      | (uint(hit.frontHit) << 30) | (uint(cutout) << 31);
   }
 }
 
 // Captured in the independent reflection's unused transmission slot.
+static const uint kOpticalScreenContinued = 1u << 28;
+static const uint kOpticalScreenCutout = 1u << 29;
 static const uint kOpticalScreenAttempt = 1u << 30;
 static const uint kOpticalScreenHit = 1u << 31;
 static uint opticalScreenTraceFlags = 0u;

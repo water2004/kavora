@@ -6,9 +6,9 @@
 #include "rtx/concept/surface/surface_interaction.slangh"
 
 // Intersect the actual primitive, never the slab of depth represented by a
-// pixel. The camera saw its front face. Both origins must be on that side,
-// independent of the instance's winding convention.
-bool intersectScreenTriangle(uint2 triangle, float3 origin, float3 direction, out RayHitInfo hit)
+// pixel. Both origins must be on the camera's side. A camera backface can
+// only come from a double-sided instance since the camera culls backfaces.
+bool intersectScreenTriangle(uint3 triangle, float3 origin, float3 direction, out RayHitInfo hit)
 {
   hit = {};
   const Surface surface = surfaces[triangle.x];
@@ -39,7 +39,7 @@ bool intersectScreenTriangle(uint2 triangle, float3 origin, float3 direction, ou
   }
 
   hit.hasHit = true;
-  hit.frontHit = true;
+  hit.frontHit = (triangle.z & 1u) != 0;
   hit.hitDistance = t;
   hit.barycentricCoordinates = barycentricsToUint(bary);
   hit.primitiveIndex = triangle.y;
@@ -113,8 +113,7 @@ bool traceWaterScreenReflection(uint2 pixel, GeometryPSRResolverState state, out
     if (denominator > 0.0f && all(point >= 1.0f) && all(point < extent - 1.0f))
     {
       const OpticalScreenSample sample = loadOpticalScreen(uint2(point));
-      clear = sample.data.y == water.data.y ||
-        (sample.isOpaque() && sample.depth() * denominator > start.w * major);
+      clear = sample.isWater() ? sample.data.y == water.data.y : sample.depth() * denominator > start.w * major;
     }
     if (clear)
     {
@@ -136,11 +135,11 @@ bool traceWaterScreenReflection(uint2 pixel, GeometryPSRResolverState state, out
     return false;
   }
   const OpticalScreenSample candidate = loadOpticalScreen(uint2(point));
-  if (!candidate.isOpaque())
+  if (!candidate.hasTriangle())
   {
     return false;
   }
-  const uint2 triangle = candidate.triangle(uint2(point));
+  const uint3 triangle = candidate.triangle(uint2(point));
   if (!intersectScreenTriangle(triangle, state.origin, state.direction, hit))
   {
     return false;
@@ -162,10 +161,10 @@ bool traceWaterScreenReflection(uint2 pixel, GeometryPSRResolverState state, out
   const uint2 receiver = uint2(receiverPoint);
   const OpticalScreenSample witness = loadOpticalScreen(receiver);
   const float tolerance = depth * (1.0f / 1024.0f + 4.0f * cb.screenSpacePixelSpreadHalfAngle);
-  if (!witness.isOpaque() || abs(witness.depth() - depth) > tolerance || any(witness.triangle(receiver) != triangle))
+  if (!witness.hasTriangle() || abs(witness.depth() - depth) > tolerance || any(witness.triangle(receiver) != triangle))
   {
     return false;
   }
-  opticalScreenTraceFlags |= kOpticalScreenHit;
+  opticalScreenTraceFlags |= kOpticalScreenHit | ((triangle.z & 2u) ? kOpticalScreenCutout : 0u);
   return true;
 }
