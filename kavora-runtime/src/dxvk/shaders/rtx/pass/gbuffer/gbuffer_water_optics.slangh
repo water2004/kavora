@@ -19,6 +19,47 @@ Texture2D<uint2> WaterEndpointPrevious;
 layout(rgba32ui, binding = GBUFFER_BINDING_RR_REFLECTION_GUIDE)
 RWTexture2D<uint4> OpticalInterfaceData;
 
+// Primary owns the dense optical screen until PSR begins. Its two images
+// remain immutable through both lobes, including at inactive sparse pixels.
+// A nonzero plane identifies water (normal, plane, surface). A zero plane
+// with positive depth identifies an opaque camera triangle. Zero means
+// untraceable. Previous-frame water history only consumes the water variant.
+struct OpticalScreenSample
+{
+  uint2 data;
+
+  bool isWater() { return data.y != 0u; }
+  bool isOpaque() { return !isWater() && data.x != 0u; }
+  float depth() { return f16tof32(data.x >> 16); }
+
+  // The primitive has 16 low bits beside depth and 11 above the surface ID.
+  uint2 triangle(uint2 pixel)
+  {
+    const uint id = WaterSurfaceId[pixel];
+    return uint2(id & CUSTOM_INDEX_SURFACE_MASK, ((id >> SURFACE_INDEX_BIT_COUNT) << 16) | (data.x & 0xffffu));
+  }
+};
+
+OpticalScreenSample loadOpticalScreen(uint2 pixel)
+{
+  return { WaterOpticsCurrent[pixel] };
+}
+
+void storeOpticalScreenTriangle(uint2 pixel, uint surfaceIndex, uint primitiveIndex, float depth)
+{
+  const uint packedDepth = f32tof16(depth);
+  if (packedDepth > 0u && packedDepth < 0x7c00u && primitiveIndex < (1u << (48 - SURFACE_INDEX_BIT_COUNT)))
+  {
+    WaterOpticsCurrent[pixel] = uint2((packedDepth << 16) | (primitiveIndex & 0xffffu), 0u);
+    WaterSurfaceId[pixel] = surfaceIndex | ((primitiveIndex >> 16) << SURFACE_INDEX_BIT_COUNT);
+  }
+}
+
+// Captured in the independent reflection's unused transmission slot.
+static const uint kOpticalScreenAttempt = 1u << 30;
+static const uint kOpticalScreenHit = 1u << 31;
+static uint opticalScreenTraceFlags = 0u;
+
 static const uint kWaterSkyEndpoint = 1;
 static const uint kWaterCloudEndpoint = 2;
 static const uint kWaterEndpointDepthBits = 20;

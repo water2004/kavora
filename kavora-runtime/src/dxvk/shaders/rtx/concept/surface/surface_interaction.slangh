@@ -366,23 +366,14 @@ vec3 surfaceInteractionCalcVertexNormal(
   return normal;
 }
 
-// Note: ComputeMotionAndShadowTerminator is false for callers that never read the motion or the shadow terminator offset of
-// the result, see surfaceInteractionCreateWithoutMotion. That avoids the previous position loads, and lets the interpolated
-// normal be accumulated one vertex at a time instead of holding all three vertex normals live.
-SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let ComputeMotionAndShadowTerminator : bool,
-  Footprint : ISurfaceFootprint, let MatchedIorBoundary : bool = false, let CaptureOpticalPlane : bool = false>(
-  Surface surface, RayInteraction rayInteraction, Ray ray, Footprint footprint,
-  bool usePreviousPositions, uint footprintMode, out float uniformExtinction, out uint opticalPlane)
+// Screen intersections and material reconstruction must address the same primitive.
+[ForceInline]
+void surfaceTrianglePositions(Surface surface, uint primitiveIndex, bool usePreviousPositions,
+  out uint idx[3], out vec3 positions[3])
 {
-  uniformExtinction = 0.0f;
-  opticalPlane = 0u;
-  // Compute vertex indicies
-
-  uint idx[3];
-
   for (uint i = 0; i < 3; i++)
   {
-    const uint indexIndex = rayInteraction.primitiveIndex * 3 + i + surface.firstIndex;
+    const uint indexIndex = primitiveIndex * 3 + i + surface.firstIndex;
 
     if (surface.indexBufferIndex != BINDING_INDEX_INVALID)
     {
@@ -402,10 +393,6 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
       idx[i] = indexIndex;
     }
   }
-
-  // Retrieve vertex data
-
-  vec3 positions[3];
 
   if (usePreviousPositions && !surface.isStatic && surface.previousPositionBufferIndex != BINDING_INDEX_INVALID)
   {
@@ -439,7 +426,21 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
       }
     }
   }
+}
 
+// Note: ComputeMotionAndShadowTerminator is false for callers that never read the motion or the shadow terminator offset of
+// the result, see surfaceInteractionCreateWithoutMotion. That avoids the previous position loads, and lets the interpolated
+// normal be accumulated one vertex at a time instead of holding all three vertex normals live.
+SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let ComputeMotionAndShadowTerminator : bool,
+  Footprint : ISurfaceFootprint, let MatchedIorBoundary : bool = false, let CaptureOpticalPlane : bool = false>(
+  Surface surface, RayInteraction rayInteraction, Ray ray, Footprint footprint,
+  bool usePreviousPositions, uint footprintMode, out float uniformExtinction, out uint opticalPlane)
+{
+  uniformExtinction = 0.0f;
+  opticalPlane = 0u;
+  uint idx[3];
+  vec3 positions[3];
+  surfaceTrianglePositions(surface, rayInteraction.primitiveIndex, usePreviousPositions, idx, positions);
   const vec3 bary = uintToBarycentrics(rayInteraction.barycentricCoordinates);
 
   SurfaceInteraction surfaceInteraction;

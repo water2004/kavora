@@ -183,6 +183,7 @@ void geometryResolverVertex(
   PolymorphicSurfaceMaterialInteraction material;
   bool stochasticAlpha;
   bool raytracedRenderTarget;
+  const bool cameraSegment = extraArgs.firstSegment;
   const float opacityTransmittance = resolveGBufferSegment<
     GeometryResolverState, PrimaryMaterialContext, PrimaryUnorderedResolve, RayConeFootprint, true>(
     rayHitInfo, geometryResolverState, materialContext, RayConeFootprint(), geometryResolverState.mediumState,
@@ -455,6 +456,19 @@ void geometryResolverVertex(
     surface, surfaceInteraction, material,
     !geometryResolverState.directionAltered && !geometryResolverState.isViewModelSurface &&
     geometryResolverState.portalSpace == PORTAL_SPACE_NONE);
+  // Only unmodified, front-facing camera hits are visibility witnesses.
+  // Rejected pixels keep the invalid record written by preprocessPrimaryRayState.
+  if (GBUFFER_FEATURE_DLSSRR && cb.nrcArgs.reuseOpticalLighting && (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) &&
+      cameraSegment && interaction.frontHit && !interaction.isViewModel && !raytracedRenderTarget &&
+      interaction.materialType == surfaceMaterialTypeOpaque && material.type == surfaceMaterialTypeOpaque &&
+      surface.isFullyOpaque && surface.isStatic && !surface.isDecal && !surface.isParticle &&
+      !surface.isFloatingSludge && !surface.isClipPlaneEnabled && surface.voxelCoverageLevel == 0 &&
+      segment.numUnorderedInteractions == 0 && !materialContext.decalEncountered &&
+      !geometryResolverState.pomOpaqueSurfaceEncountered && !geometryResolverState.performedAnyPSR())
+  {
+    const float depth = mul(cb.camera.translatedWorldToProjectionJittered, float4(ray.direction * interaction.hitDistance, 1.0f)).w;
+    storeOpticalScreenTriangle(geometryResolverState.pixelCoordinate, interaction.surfaceIndex, interaction.primitiveIndex, depth);
+  }
   const vec3 virtualMotion = quaternionTransformVector(geometryResolverState.accumulatedRotation, surfaceInteraction.motion, true);
   const VirtualHitProjection projection =
     projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, geometryResolverState.pixelCoordinate, geometryResolverState.accumulatedHitDistance, virtualMotion);

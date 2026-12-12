@@ -56,6 +56,9 @@ import "rtx/concept/camera/camera.slang";
 #include "rtx/pass/gbuffer/psr_queue.slangh"
 
 #include "rtx/pass/gbuffer/gbuffer_psr.slangh"
+#ifdef PSR_QUEUE_INITIAL
+#include "rtx/pass/gbuffer/gbuffer_optical_screen_trace.slangh"
+#endif
 
 RayHitInfo traceQueuedPSRIntersection(RayDesc ray, uint flags, uint mask, float coneRadius, float spreadAngle)
 {
@@ -116,7 +119,10 @@ void main()
   RayHitInfo firstHit;
   {
     const GeometryPSRResolverState rayState = geometryPSRResolverBegin(ivec2(invocation), transmission, initial);
-    firstHit = traceQueuedPSRState(rayState);
+    if (!GBUFFER_FEATURE_DLSSRR || !traceWaterScreenReflection(invocation, rayState, firstHit))
+    {
+      firstHit = traceQueuedPSRState(rayState);
+    }
   }
   GeometryPSRResolverState state = geometryPSRResolverBegin(ivec2(invocation), transmission, initial);
   const uint seed = transmission && initial.geometryFlags.performPSRR
