@@ -417,7 +417,10 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
       {
         storeInDebugView(pixelCoordinate, radiance);
       }
-      if (opticalReceiverCached(pair.w, geometryFlags.primarySelectedIntegrationSurface))
+      // A fully traced camera path already published its radiance and has
+      // no QueryPathInfo this frame. Never re-use a previous frame's record.
+      if (opticalReceiverCached(pair.w, geometryFlags.primarySelectedIntegrationSurface) ||
+          (pair.w & kOpticalTraceToEnd) != 0)
       {
         return;
       }

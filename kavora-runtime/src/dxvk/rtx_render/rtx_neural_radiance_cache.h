@@ -208,9 +208,8 @@ namespace dxvk {
 
     DxvkBufferSlice getBufferSlice(RtxContext& ctx, ResourceType resourceType);
 
-    VkExtent3D calcRaytracingResolution() const;
-
-    void bindGBufferPathTracingResources(RtxContext& ctx);
+    void bindGBufferPathTracingResources(RtxContext& ctx, bool opticalQueries);
+    const Rc<DxvkBuffer>& getOpticalDemand() const { return m_opticalDemand; }
     void bindIntegrateIndirectPathTracingResources(RtxContext& ctx);
 
     const Resources::Resource& getTrainingQueryReservoir() const { return m_trainingQueryReservoir; }
@@ -308,7 +307,8 @@ namespace dxvk {
 
     bool                   m_resetHistory = false;
     static constexpr uint32_t kOpticalWarmupFrames = 8;
-    uint32_t               m_opticalQueryCapacity = 0;
+    bool                   m_opticalQueriesEnabled = false;
+    Rc<DxvkBuffer>         m_opticalDemand;
     uint32_t               m_opticalTrainingFrames = 0;
     uint32_t               m_opticalResetFrame = 0;
     VkDeviceSize           m_nrcVideoMemoryUsage = 0;

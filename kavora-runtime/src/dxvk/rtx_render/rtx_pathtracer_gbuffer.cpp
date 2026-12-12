@@ -116,6 +116,7 @@ namespace dxvk {
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_OPTICAL_DIRECT_MATERIAL_OUTPUT)
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_OPTICAL_DIRECT_COORDINATES_OUTPUT)
+        RW_STRUCTURED_BUFFER(GBUFFER_BINDING_OPTICAL_DEMAND)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MEDIUM_STATE_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_TEXTURE_COORD_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_SURFACE_INDEX_OUTPUT)
@@ -893,7 +894,7 @@ namespace dxvk {
 
     // Bind necessary resources for Neural Radiance Cache
     NeuralRadianceCache& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
-    nrc.bindGBufferPathTracingResources(*ctx);
+    nrc.bindGBufferPathTracingResources(*ctx, args.nrcArgs.opticalQueryLimit != 0);
 
     const VkExtent3D& rayDims = frame.get<&RaytracingFrame::m_compositeOutputExtent>();
 

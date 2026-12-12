@@ -11,8 +11,16 @@ static const uint kOpticalResolved = 4u;
 static const uint kOpticalFullRadiance = 8u;
 static const uint kOpticalTraining = 16u;
 static const uint kOpticalRequestShift = 5u;
+static const uint kOpticalTraceToEnd = 1u << 7;
 
 bool opticalReceiverCached(uint mask, bool primary)
 {
   return (mask & (primary ? kOpticalTransmission : kOpticalReflection)) != 0;
+}
+
+// For two finite receivers the camera path can pay for one record. A sole
+// query on the selected receiver also terminates that path, at no extra cost.
+bool needsExtraOpticalQuery(uint mask, bool primary)
+{
+  return mask == kOpticalReceivers || (mask != 0 && !opticalReceiverCached(mask, primary));
 }

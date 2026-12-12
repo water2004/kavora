@@ -437,19 +437,24 @@ namespace dxvk {
     NrcArgs& nrcArgs = constants.nrcArgs;
     m_nrcCtx->populateShaderConstants(nrcArgs.nrcConstants);
 
-    // A finite pair costs at most one additional SDK record. A single hit opposite sky replaces a camera path.
-    if (constants.enableIndependentReflections && constants.enableDLSSRR &&
-        nrcArgs.nrcConstants.enableTerminationHeuristic &&
+    const uint numUpdatePixels = constants.allowNrcTraining ? m_activeTrainingDimensions.x * m_activeTrainingDimensions.y : 0u;
+    // NrcWriteFinalPathInfo can append one query per active training cell. The
+    // GBuffer starts with zero spread, so a camera hit cannot have queried yet.
+    nrcArgs.opticalQueryLimit = 0;
+    if (m_opticalQueriesEnabled && constants.enableIndependentReflections && constants.enableDLSSRR &&
+        nrcArgs.nrcConstants.enableTerminationHeuristic && nrcArgs.nrcConstants.terminationHeuristicThreshold >= 0.0f &&
         m_opticalTrainingFrames >= kOpticalWarmupFrames && NrcOptions::resolveAddNrcQueriedRadiance() &&
         !NrcOptions::enableDebugResolveMode() && !NrcOptions::enableNrcResolver()) {
-      nrcArgs.opticalQueryLimit = m_opticalQueryCapacity;
+      const size_t capacity = m_nrcCtx->queryCapacity();
+      if (capacity > numUpdatePixels) {
+        nrcArgs.opticalQueryLimit = static_cast<uint32_t>(capacity - numUpdatePixels);
+      }
     }
     nrcArgs.updatePathMaxBounces = calculateTrainingMaxPathBounces();
 
     // Russian roulette is disabled due to bias in NRC SDK when it is enabled
     nrcArgs.updateAllowRussianRoulette = false;
 
-    const uint numUpdatePixels = m_activeTrainingDimensions.x * m_activeTrainingDimensions.y;
     nrcArgs.numRowsForUpdate = divCeil(numUpdatePixels, m_renderDimensions.x);
 
     // Note: last training path may have query space pixel coordinates outside of valid query resolution bounds.
@@ -562,23 +567,6 @@ namespace dxvk {
     }
   }
 
-  VkExtent3D NeuralRadianceCache::calcRaytracingResolution() const {
-    assert(isFrameReady() && "This requires NRC to be enabled and onFrameStart() to have been called prior.");
-    
-    // NRC Query and Update pixels are executed in a single dispatch for performance.
-    // Calculate raytracing resolution to cover both.
-    // Update pixels are executed first / start at row 0 since they have longer path tails due to
-    // them not using Russian Roulette. This along with using NRC update/query SER coherence hint makes it faster.
-
-    const uint numUpdatePixels = m_activeTrainingDimensions.x * m_activeTrainingDimensions.y;
-    const uint numRowsForUpdate = divCeil(numUpdatePixels, m_renderDimensions.x);
-
-    return VkExtent3D {
-      m_renderDimensions.x,
-      m_renderDimensions.y + numRowsForUpdate,
-      1 };
-  }
-
   bool NeuralRadianceCache::checkIsSupported(const dxvk::DxvkDevice* device) {
     return NrcContext::checkIsSupported(device);
   }
@@ -625,15 +613,13 @@ namespace dxvk {
     nrc_uint2 queryDimensions = reference
       ? nrc_uint2 { VOLUME_NRC_LEVELS * VOLUME_NRC_BRICKS_X, VOLUME_NRC_BRICKS_Y * VOLUME_NRC_BRICKS_Z }
       : calculateQueryDimensions(resources, renderDimensions, queryPathsAreCompacted);
-    m_opticalQueryCapacity = 0;
-    if (!reference && RtxOptions::independentReflections() && common->metaRayReconstruction().useRayReconstruction() &&
-        queryDimensions.y < NRC_MAX_RAYTRACING_RESOLUTION_Y) {
+    m_opticalQueriesEnabled = !reference && RtxOptions::independentReflections() && common->metaRayReconstruction().useRayReconstruction();
+    if (m_opticalQueriesEnabled && queryDimensions.y < NRC_MAX_RAYTRACING_RESOLUTION_Y) {
       // Bound the additional SDK storage even if every active pixel sees both optical receivers.
       constexpr uint32_t maxExtraQueries = 64 * 1024;
       const uint32_t extraBudget = std::min(maxExtraQueries, queryDimensions.x * queryDimensions.y / 4);
       const uint32_t extraRows = std::min(extraBudget / queryDimensions.x, NRC_MAX_RAYTRACING_RESOLUTION_Y - queryDimensions.y);
       queryDimensions.y += extraRows;
-      m_opticalQueryCapacity = queryDimensions.x * extraRows;
     }
 
     const bool reinitializeNrcContext =
@@ -930,7 +916,22 @@ namespace dxvk {
     m_trainingPathData1.reset();
   }
 
-  void NeuralRadianceCache::bindGBufferPathTracingResources(RtxContext& ctx) {
+  void NeuralRadianceCache::bindGBufferPathTracingResources(RtxContext& ctx, bool opticalQueries) {
+    if (opticalQueries) {
+      if (m_opticalDemand == nullptr) {
+        DxvkBufferCreateInfo info = {};
+        info.size = NRC_OPTICAL_DEMAND_WORDS * sizeof(uint32_t);
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+        info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        m_opticalDemand = ctx.getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+          DxvkMemoryStats::Category::RTXBuffer, "Optical receiver query demand");
+      }
+      ctx.clearBuffer(m_opticalDemand, 0, m_opticalDemand->info().size, 0);
+    } else {
+      m_opticalDemand = nullptr;
+    }
+    ctx.bindResourceBuffer(GBUFFER_BINDING_OPTICAL_DEMAND, opticalQueries ? DxvkBufferSlice(m_opticalDemand) : DxvkBufferSlice());
     ctx.bindResourceBuffer(GBUFFER_BINDING_NRC_QUERY_PATH_INFO_OUTPUT, getBufferSlice(ctx, NeuralRadianceCache::ResourceType::QueryPathInfo));
     ctx.bindResourceBuffer(GBUFFER_BINDING_NRC_TRAINING_PATH_INFO_OUTPUT, getBufferSlice(ctx, NeuralRadianceCache::ResourceType::TrainingPathInfo));
     ctx.bindResourceBuffer(GBUFFER_BINDING_NRC_TRAINING_PATH_VERTICES_OUTPUT, getBufferSlice(ctx, NeuralRadianceCache::ResourceType::TrainingPathVertices));
@@ -1364,7 +1365,7 @@ namespace dxvk {
       // NrcCtx::queryAndTrain() generated training records, so query them now
       copyNumberOfTrainingRecords(ctx);
       // Training counts are delayed. Ignore the previous network's in-flight readbacks.
-      if (m_opticalQueryCapacity != 0 && m_opticalTrainingFrames < kOpticalWarmupFrames &&
+      if (m_opticalQueriesEnabled && m_opticalTrainingFrames < kOpticalWarmupFrames &&
           m_nrcCtx->device()->getCurrentFrameId() - m_opticalResetFrame >= kMaxFramesInFlight &&
           frame.get<&RaytracingFrame::m_raytraceArgs>().allowNrcTraining && getNumberOfTrainingRecords() != 0) {
         ++m_opticalTrainingFrames;

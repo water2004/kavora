@@ -58,7 +58,7 @@ namespace dxvk {
       file << "{\"nativeFrame\":" << frame << ",\"shaderFrameIdx\":" << args.frameIdx
            << ",\"independentReflections\":" << args.enableIndependentReflections
            << ",\"reuseOpticalLighting\":" << args.nrcArgs.reuseOpticalLighting
-           << ",\"opticalQueryBudget\":" << args.nrcArgs.opticalQueryLimit
+           << ",\"opticalCameraQueryCapacity\":" << args.nrcArgs.opticalQueryLimit
            << ",\"waterOpticsMode\":" << args.waterOpticsMode << ",\"isZUp\":" << args.isZUp
            << ",\"pixelSamplingRate\":" << args.sparseRenderingArgs.pixelSamplingRate
            << ",\"compactedStorageSquaresPerRow\":" << args.sparseRenderingArgs.compactedStorageSquaresPerRow

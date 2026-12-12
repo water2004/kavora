@@ -61,6 +61,16 @@ vec3 approximateDiffuseLayerRadiance(SurfaceInteraction surfaceInteraction,
   return diffuseLayerWeight * accumulatedOutgoingRadiance / 4;
 }
 
+// One invocation per participating lane at its final GBuffer hit or miss.
+void countOpticalQueries(uint counter)
+{
+  const uint count = WaveActiveCountBits(true);
+  if (WaveIsFirstLane())
+  {
+    InterlockedAdd(OpticalQueryDemand[counter], count);
+  }
+}
+
 // Performs NRC related updates after a GBuffer miss
 // Query buffers are indexed by `compactedCoordinate`, and training paths are indexed by their training-space coordinate.
 void updateNrcOnGBufferMiss(

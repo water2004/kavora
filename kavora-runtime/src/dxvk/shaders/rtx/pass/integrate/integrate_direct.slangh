@@ -83,33 +83,38 @@ void deserializeInteractions(
   }
 }
 
-// Only two finite endpoints can exceed the original one-query camera budget.
-// Space the extra records across the entire preceding demand. A larger current
-// demand is counted in full but cannot overrun the SDK allocation, even on a cut.
+// GBuffer has finished counting this frame's extra requests and original
+// camera misses. Never include a PSR sky hit here: its sibling may use the slot.
 bool admitOpticalPair()
 {
-  const uint current = cb.frameIdx & 1u;
-  const uint budget = cb.nrcArgs.opticalQueryLimit;
-  const uint previous = OpticalQueryDemand[current ^ 1u];
+  uint active = cb.camera.resolution.x * cb.camera.resolution.y;
+  if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+  {
+    active = ActivePixelCount[COMPACT_ACTIVE_PIXELS_COUNT_SLOT_ACTIVE_PIXELS];
+  }
+  const uint camera = active - min(active, OpticalQueryDemand[NRC_OPTICAL_PRIMARY_MISSES]);
+  const uint limit = cb.nrcArgs.opticalQueryLimit;
+  const uint budget = limit - min(limit, camera);
+  const uint demand = OpticalQueryDemand[NRC_OPTICAL_FINITE_PAIRS];
+  if (demand <= budget)
+  {
+    return demand != 0;
+  }
+
   const uint count = WaveActiveCountBits(true);
   const uint lane = WavePrefixCountBits(true);
   uint base = 0;
   if (WaveIsFirstLane())
   {
-    InterlockedAdd(OpticalQueryDemand[current], count, base);
+    InterlockedAdd(OpticalQueryDemand[NRC_OPTICAL_NEXT_RANK], count, base);
   }
   const uint rank = WaveReadLaneFirst(base) + lane;
-  if (previous <= budget)
-  {
-    return rank < budget;
-  }
 
   // Rotate one systematic sample per stratum independently of the Fresnel draw.
-  // Each 32-bit overflow selects one rank. previous * step <= budget * (2^32-1)
-  // even for screens where adjacent integer ranks no longer fit a float.
-  const uint step = (0xffffffffu / previous) * budget;
+  // At most budget overflows since demand * step <= budget * (2^32-1).
+  const uint step = (0xffffffffu / demand) * budget;
   const uint phase = rank * step + cb.frameIdx * 0x9e3779b9u;
-  return rank < previous && phase + step < phase;
+  return rank < demand && phase + step < phase;
 }
 
 uint appendOpticalQueries(uint mask)
@@ -166,17 +171,23 @@ void integrate_direct_pass(uvec2 threadIndex)
   uint requested = 0;
   uint cached = 0;
   uint firstQuery = 0;
+  bool traceToEnd = false;
   if (shadeBoth && independent && cb.nrcArgs.opticalQueryLimit != 0)
   {
     requested = pair.queryMask();
     if (requested != 0)
     {
       bool admitted = true;
-      if (!primaryGBufferMiss && !secondaryGBufferMiss)
+      if (!primaryGBufferMiss && !secondaryGBufferMiss &&
+          needsExtraOpticalQuery(requested, geometryFlags.primarySelectedIntegrationSurface))
       {
         admitted = admitOpticalPair();
       }
-      if (admitted)
+      // A mixed pair always queries the cacheable receiver. On exhaustion
+      // the other receiver follows a real path without issuing a second query.
+      // A denied dual request keeps its original Fresnel-weighted path.
+      traceToEnd = !admitted && requested != kOpticalReceivers;
+      if (admitted || traceToEnd)
       {
         cached = requested;
         firstQuery = appendOpticalQueries(cached);
@@ -311,7 +322,8 @@ void integrate_direct_pass(uvec2 threadIndex)
   if (shadeBoth && cb.nrcArgs.opticalQueryLimit != 0)
   {
     // Also clear legacy and unadmitted material words before switching their role.
-    const uint flags = cached | (requested << kOpticalRequestShift) | (trainsAtReceiver ? kOpticalTraining : 0u);
+    const uint flags = cached | (requested << kOpticalRequestShift) | (trainsAtReceiver ? kOpticalTraining : 0u) |
+      (traceToEnd ? kOpticalTraceToEnd : 0u);
     OpticalDirectMaterialData[compactedCoordinate] = uint4(firstQuery, queryModulation, flags);
   }
 }

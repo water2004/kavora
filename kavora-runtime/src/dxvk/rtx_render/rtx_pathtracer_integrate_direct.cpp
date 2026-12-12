@@ -141,27 +141,7 @@ namespace dxvk {
     ScopedGpuProfileZone(ctx, "Integrate Direct Raytracing");
     ctx->setFramePassStage(RtxFramePassStage::DirectIntegration);
 
-    // Count competing finite pairs, ping-ponging the previous demand on the GPU.
-    const auto& args = resources.get<&RaytracingFrame::m_raytraceArgs>();
-    if (args.nrcArgs.opticalQueryLimit != 0) {
-      if (m_opticalDemand == nullptr) {
-        DxvkBufferCreateInfo info = {};
-        info.size = 2 * sizeof(uint32_t);
-        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
-        info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        m_opticalDemand = ctx->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-          DxvkMemoryStats::Category::RTXBuffer, "Optical receiver query demand");
-        ctx->clearBuffer(m_opticalDemand, 0, info.size, 0);
-      } else {
-        ctx->clearBuffer(m_opticalDemand, (args.frameIdx & 1u) * sizeof(uint32_t), sizeof(uint32_t), 0);
-      }
-    } else {
-      m_opticalDemand = nullptr;
-    }
-
     ctx->bindCommonRayTracingResources();
-    ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_OPTICAL_DEMAND, optionalBufferSlice(m_opticalDemand));
 
     Rc<DxvkSampler> linearSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
@@ -182,6 +162,7 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA1_INPUT, resources.get<&RaytracingFrame::m_sharedMaterialData1>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_OPTICAL_RECEIVER_DATA, resources.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
     auto& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
+    ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_OPTICAL_DEMAND, optionalBufferSlice(nrc.getOpticalDemand()));
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_NRC_QUERY_PARAMS,
       nrc.getBufferSlice(*ctx, NeuralRadianceCache::ResourceType::QueryRadianceParams));
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_NRC_COUNTERS,

@@ -273,6 +273,12 @@ void geometryResolverVertex(
     // it always will be the selected integrated surface in this case as well.
     if (hasGBufferSlot(geometryResolverState.compactedCoordinate))
     {
+      // Only an original camera miss is known to need neither an optical
+      // receiver nor a camera query. PSR misses can still have a finite sibling.
+      if (cb.nrcArgs.opticalQueryLimit != 0)
+      {
+        countOpticalQueries(NRC_OPTICAL_PRIMARY_MISSES);
+      }
       PrimaryAttenuation[geometryResolverState.compactedCoordinate] = packSceneAttenuation(geometryResolverState.attenuation, usesHdrAttenuation(cb));
     }
 

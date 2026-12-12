@@ -109,6 +109,9 @@ RWTexture2D<uint4> OpticalDirectMaterialData;
 layout(binding = GBUFFER_BINDING_OPTICAL_DIRECT_COORDINATES_OUTPUT)
 RWStructuredBuffer<OpticalDirectCoordinates> OpticalDirectCoordinatesData;
 
+layout(binding = GBUFFER_BINDING_OPTICAL_DEMAND)
+RWStructuredBuffer<uint> OpticalQueryDemand;
+
 layout(r32ui, binding = GBUFFER_BINDING_SHARED_MEDIUM_STATE_OUTPUT)
 RWTexture2D<uint> SharedMediumState;
 

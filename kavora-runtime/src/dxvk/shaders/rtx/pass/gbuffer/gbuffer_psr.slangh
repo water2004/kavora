@@ -34,6 +34,7 @@ import "rtx/concept/surface_material/optical_direct_material.slang";
 #endif
 #include "rtx/pass/gbuffer/gbuffer_optical_ray.slangh"
 #include "rtx/pass/gbuffer/gbuffer_shading_cache.slangh"
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
 #include "rtx/algorithm/geometry_resolver_state.slangh"
 #include "rtx/algorithm/nee_cache_light.slangh"
 
@@ -273,9 +274,134 @@ struct PsrUnorderedResolve : IGBufferUnorderedResolve<GeometryPSRResolverState, 
   }
 };
 
+// Training and camera paths share a ray seed. Never redirect a training pixel.
+#if ENABLE_NRC
+bool opticalTrainingPixel(uint2 pixel)
+{
+  uint2 trainingPixel;
+  return cb.allowNrcTraining && Nrc::calculateNrcTrainingPathForQueryPixel(
+    pixel, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
+    RadianceCacheUpdateQueryReservoir, cb.nrcArgs, trainingPixel);
+}
+#endif
+
+// Reflection completes before transmission. Preserve its full continuation when
+// it could be the only uncached receiver. If transmission owns the continuation
+// it will write all shared fields before direct, including the NRC camera state.
+[ForceInline]
+void storeOpticalReceiver(__ref GeometryPSRResolverState state, RayInteraction interaction,
+  SurfaceInteraction surface, PolymorphicSurfaceMaterialInteraction material)
+{
+  const uint2 slot = state.compactedCoordinate;
+  if (!GBUFFER_FEATURE_DLSSRR || !cb.enableDLSSRR || cb.offlineReferenceAccumulation || !cb.enableDirectLighting ||
+      !hasGBufferSlot(slot) || material.type != surfaceMaterialTypeOpaque || state.portalSpace != PORTAL_SPACE_NONE ||
+      interaction.isViewModel || state.isViewModelSurface || (cb.sssArgs.enableDiffusionProfile && material.bdata2 != 0))
+  {
+    return;
+  }
+  // A lone reflected or transmitted path uses the ordinary primary slot.
+  // Its PSR seed did not initialize a two-receiver material.
+  if (state.primaryLightingSlot && (!state.isTransmissionPSR || !geometryResolverReadFlags(state.pixelCoordinate).hasSecondarySurface()))
+  {
+    return;
+  }
+
+  OpticalDirectMaterial direct = { OpticalDirectMaterialData[slot] };
+  const bool schedule = cb.nrcArgs.opticalQueryLimit != 0 && state.independentOptics;
+  // NRC has no film, tangent, relief, transmission or medium input.
+  // Keep the first scatter under water on the real path. Thin glass
+  // exiting into air has no active medium and remains eligible.
+  const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(material);
+  const bool cacheable = schedule && !(state.isTransmissionPSR && state.mediumState != SURFACE_INDEX_INVALID) &&
+    !state.pomOpaqueSurfaceEncountered && !any(material.emissiveRadiance > 0.0f) &&
+    !polymorphicSurfaceMaterialInteractionHasSubsurface(material) && opaque.opacity == 1.0f &&
+    opaque.thinFilmThickness == 0.0f && all(opaque.anisotropicRoughness >= 0.04f) &&
+    calcBt709Luminance(opaque.albedo) > calcBt709Luminance(opaque.baseReflectivity) &&
+    (cb.nrcArgs.wrapPositionsToSceneBounds ||
+     (all(surface.position >= cb.nrcArgs.sceneBoundsMin) && all(surface.position < cb.nrcArgs.sceneBoundsMax)));
+  direct.setReceiver(state.isTransmissionPSR, surface.shadowTerminatorOffset, cacheable);
+
+  bool storeCompanion = !state.selectedIntegrationSurface;
+#if ENABLE_NRC
+  if (schedule)
+  {
+    const bool finitePair = state.isTransmissionPSR && direct.canShadeBoth(false, false, true);
+    const uint request = direct.queryMask();
+    const bool mixed = finitePair && countbits(request) == 1;
+    const bool mayNeedReflection = !state.isTransmissionPSR && !cacheable && !state.selectedIntegrationSurface;
+    if ((mixed || mayNeedReflection) && !opticalTrainingPixel(state.pixelCoordinate))
+    {
+      if (mixed)
+      {
+        // The other endpoint now has a guaranteed query. There is exactly
+        // one real continuation, with physical attenuation and unit PDF.
+        state.selectedIntegrationSurface = !cacheable;
+        SharedIntegrationSurfacePdf[slot] = 1.0f;
+        storeCompanion = !state.selectedIntegrationSurface;
+      }
+      else
+      {
+        // Keep the Fresnel choice in SharedFlags until transmission finishes.
+        state.selectedIntegrationSurface = true;
+      }
+    }
+    // Even a selected reflection can become the cached companion at transmission.
+    storeCompanion = storeCompanion || (!state.isTransmissionPSR && cacheable);
+    if (finitePair && needsExtraOpticalQuery(request, state.selectedIntegrationSurface))
+    {
+      countOpticalQueries(NRC_OPTICAL_FINITE_PAIRS);
+    }
+  }
+#endif
+  if (storeCompanion)
+  {
+    const bool usesPom = cb.pomEnableDirectLighting && state.pomOpaqueSurfaceEncountered;
+    const uint8_t objectMask = primaryRayMaskToObjectMask(state.rayMask, false);
+    direct.setOther(gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(material).data0, material, objectMask, usesPom);
+    if (usesPom)
+    {
+      static_assert(sizeof(OpticalDirectCoordinates) == GBUFFER_OPTICAL_DIRECT_COORDINATE_WORDS * sizeof(uint),
+        "Optical direct coordinates must match the host allocation stride");
+      const uint slotIndex = linearStorageIndex(slot, cb.camera.resolution.x, cb.sparseRenderingArgs);
+      OpticalDirectCoordinatesData[slotIndex] = OpticalDirectCoordinates.create(interaction.surfaceIndex,
+        surface.textureCoordinates, surface.textureCoordinateBounds);
+    }
+  }
+  OpticalDirectMaterialData[slot] = direct.words;
+}
+
 [ForceInline]
 void outputPsrMiss(__ref GeometryPSRResolverState state)
 {
+#if ENABLE_NRC
+  // Sky has already supplied its radiance. Give the other real endpoint the
+  // entire continuation when its payload is available, even without a query.
+  const uint2 slot = state.compactedCoordinate;
+  if (cb.nrcArgs.opticalQueryLimit != 0 && state.independentOptics && cb.enableDirectLighting &&
+      hasGBufferSlot(slot) && !opticalTrainingPixel(state.pixelCoordinate))
+  {
+    if (!state.primaryLightingSlot)
+    {
+      // Reflection missed. Transmission has yet to shade or register a hit.
+      GeometryFlags flags = geometryResolverReadFlags(state.pixelCoordinate);
+      flags.primarySelectedIntegrationSurface = true;
+      geometryResolverWriteFlags(flags, state.pixelCoordinate, slot);
+      state.selectedIntegrationSurface = false;
+      SharedIntegrationSurfacePdf[slot] = 1.0f;
+    }
+    else if (state.isTransmissionPSR && geometryResolverReadFlags(state.pixelCoordinate).hasSecondarySurface())
+    {
+      // Only a supported, uncached reflection saved its complete provisional
+      // state. A cached reflection needs no camera continuation at all.
+      OpticalDirectMaterial direct = { OpticalDirectMaterialData[slot] };
+      if (direct.canShadeBoth(true, false, true) && direct.queryMask() == 0)
+      {
+        state.selectedIntegrationSurface = false;
+        SharedIntegrationSurfacePdf[slot] = 1.0f;
+      }
+    }
+  }
+#endif
   if (state.selectedIntegrationSurface) {
     updateNrcOnGBufferMiss(state.pixelCoordinate, state.compactedCoordinate);
   }
@@ -594,12 +720,21 @@ void geometryPSRResolverVertex(
     surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
     diffuseLayerWeight, transmissionMedium, penetrateSurface, useReflectionPSRSample, useTransmissionPSRSample, isLastBounce);
 
+  const bool finalReceiver = !useReflectionPSRSample && !useTransmissionPSRSample;
+  const bool waterOpticalPath = finalReceiver && (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0 &&
+    !(GBUFFER_FEATURE_RAYTRACED_RENDER_TARGET && geometryPSRResolverState.renderTargetPath) &&
+    !geometryPSRResolverState.viewModelOpticalPath && WaterOpticsCurrent[geometryPSRResolverState.pixelCoordinate].y != 0;
+  if (finalReceiver && (waterOpticalPath || geometryPSRResolverState.independentOptics))
+  {
+    storeOpticalReceiver(geometryPSRResolverState, interaction, surfaceInteraction, material);
+  }
+
   RNG randomState = createRNG(geometryPSRResolverState.pixelCoordinate, cb.frameIdx);
   shadeGBufferHit(geometryPSRResolverState.pixelCoordinate, geometryPSRResolverState.compactedCoordinate,
     geometryPSRResolverState.direction, geometryPSRResolverState.accumulatedHitDistance,
     surfaceInteraction, material, surface.isSelfLit, geometryPSRResolverState.portalSpace, diffuseLayerWeight,
     geometryPSRResolverState.attenuation, true,
-    !useReflectionPSRSample && !useTransmissionPSRSample && geometryPSRResolverState.selectedIntegrationSurface,
+    finalReceiver && geometryPSRResolverState.selectedIntegrationSurface,
     randomState, geometryPSRResolverState.radiance);
 
   if (useReflectionPSRSample)
@@ -628,49 +763,6 @@ void geometryPSRResolverVertex(
     const bool cameraHistoryValid = renderTargetPath && projectCameraScreenPoint(
       geometryPSRResolverState.renderTargetTriangle, geometryPSRResolverState.renderTargetTile,
       vec4(surfaceInteraction.position + surfaceInteraction.motion, 1.0f), previousScreenPoint);
-    const bool waterOpticalPath = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0 &&
-      !renderTargetPath && !geometryPSRResolverState.viewModelOpticalPath &&
-      WaterOpticsCurrent[geometryPSRResolverState.pixelCoordinate].y != 0;
-    if (waterOpticalPath || geometryPSRResolverState.independentOptics)
-    {
-      // Diffusion profiles require auxiliary data that is only available for the selected receiver.
-      if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting &&
-          hasGBufferSlot(geometryPSRResolverState.compactedCoordinate) && material.type == surfaceMaterialTypeOpaque &&
-          geometryPSRResolverState.portalSpace == PORTAL_SPACE_NONE && !interaction.isViewModel &&
-          !geometryPSRResolverState.isViewModelSurface &&
-          !(cb.sssArgs.enableDiffusionProfile && material.bdata2 != 0))
-      {
-        const uint2 slot = geometryPSRResolverState.compactedCoordinate;
-        OpticalDirectMaterial direct = { OpticalDirectMaterialData[slot] };
-        if (!geometryPSRResolverState.selectedIntegrationSurface)
-        {
-          const bool usesPom = cb.pomEnableDirectLighting && geometryPSRResolverState.pomOpaqueSurfaceEncountered;
-          const uint8_t objectMask = primaryRayMaskToObjectMask(geometryPSRResolverState.rayMask, false);
-          direct.setOther(gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(material).data0, material, objectMask, usesPom);
-          if (usesPom)
-          {
-            static_assert(sizeof(OpticalDirectCoordinates) == GBUFFER_OPTICAL_DIRECT_COORDINATE_WORDS * sizeof(uint),
-              "Optical direct coordinates must match the host allocation stride");
-            const uint slotIndex = linearStorageIndex(slot, cb.camera.resolution.x, cb.sparseRenderingArgs);
-            OpticalDirectCoordinatesData[slotIndex] = OpticalDirectCoordinates.create(interaction.surfaceIndex,
-              surfaceInteraction.textureCoordinates, surfaceInteraction.textureCoordinateBounds);
-          }
-        }
-        const float3 position = surfaceInteraction.position;
-        // NRC has a scalar roughness and no film, tangent, relief or transmission
-        // input. Keep sharp or specular-dominant receivers on the sampled path.
-        const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(material);
-        const bool cacheable = cb.nrcArgs.opticalQueryLimit != 0 && geometryPSRResolverState.independentOptics &&
-          !geometryPSRResolverState.pomOpaqueSurfaceEncountered && !any(material.emissiveRadiance > 0.0f) &&
-          !polymorphicSurfaceMaterialInteractionHasSubsurface(material) && opaque.opacity == 1.0f &&
-          opaque.thinFilmThickness == 0.0f && all(opaque.anisotropicRoughness >= 0.04f) &&
-          calcBt709Luminance(opaque.albedo) > calcBt709Luminance(opaque.baseReflectivity) &&
-          (cb.nrcArgs.wrapPositionsToSceneBounds ||
-           (all(position >= cb.nrcArgs.sceneBoundsMin) && all(position < cb.nrcArgs.sceneBoundsMax)));
-        direct.setReceiver(geometryPSRResolverState.isTransmissionPSR, surfaceInteraction.shadowTerminatorOffset, cacheable);
-        OpticalDirectMaterialData[slot] = direct.words;
-      }
-    }
     // Output the resolved Surface
 
     // Note: directionAltered set to true as PSR will almost always alter the ray direction.
@@ -865,6 +957,10 @@ void geometryPSRResolverEnd(GeometryPSRResolverState geometryPSRResolverState)
     GeometryFlags geometryFlags = geometryResolverReadFlags(uvec2(geometryPSRResolverState.pixelCoordinate));
 
     geometryFlags.independentOpticalReceiver = geometryFlags.independentOpticalReceiver || detachedReceiver;
+    if (detachedReceiver && geometryPSRResolverState.isTransmissionPSR && geometryFlags.hasSecondarySurface())
+    {
+      geometryFlags.primarySelectedIntegrationSurface = geometryPSRResolverState.selectedIntegrationSurface;
+    }
     if (geometryPSRResolverState.selectedIntegrationSurface)
     {
       geometryFlags.isViewModel = geometryPSRResolverState.isViewModelSurface;

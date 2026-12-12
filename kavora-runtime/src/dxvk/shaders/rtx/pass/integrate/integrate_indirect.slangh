@@ -167,11 +167,16 @@ void integrate_indirect_pass(uvec2 threadIndex)
 
   // A cached companion never cancels the selected real continuation.
   // Training still starts at the receiver on the original sampling lattice.
-  if (!isCacheUpdate && cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect &&
-      opticalReceiverCached(OpticalReceiverData[compactedCoordinate].w, geometryFlags.primarySelectedIntegrationSurface))
+  bool allowCameraQuery = true;
+  if (!isCacheUpdate && cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect)
   {
-    IndirectRadianceHitDistance[compactedCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
-    return;
+    const uint flags = OpticalReceiverData[compactedCoordinate].w;
+    if (opticalReceiverCached(flags, geometryFlags.primarySelectedIntegrationSurface))
+    {
+      IndirectRadianceHitDistance[compactedCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
+      return;
+    }
+    allowCameraQuery = (flags & kOpticalTraceToEnd) == 0;
   }
 
   // Check if the GBuffer was hit on the selected integration surface
@@ -245,5 +250,5 @@ void integrate_indirect_pass(uvec2 threadIndex)
     geometryFlags, mediumState, rayOrigin, rayDirection,
     throughput, coneRadius, firstHitPerceptualRoughness,
     firstSampledSolidAnglePdf, indirectSampleData.firstSampledLobeIsOpacityTransmission,
-    gbufferSurfaceHitDistance, isCacheUpdate);
+    gbufferSurfaceHitDistance, isCacheUpdate, allowCameraQuery);
 }

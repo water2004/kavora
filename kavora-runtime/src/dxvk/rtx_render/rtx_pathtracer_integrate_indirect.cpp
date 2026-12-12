@@ -378,7 +378,12 @@ namespace dxvk {
     {
       ScopedGpuProfileZone(ctx, "Integrate Indirect Raytracing");
       const bool useNrcForImage = nrcEnabled && !reference;
-      const VkExtent3D rayDims = useNrcForImage ? nrc.calcRaytracingResolution() : imageExtent;
+      // Longer training paths occupy the first rows of the combined launch.
+      // Use the shader's exact offset, including zero when training is frozen.
+      VkExtent3D rayDims = imageExtent;
+      if (useNrcForImage) {
+        rayDims.height += args.nrcArgs.numRowsForUpdate;
+      }
       ctx->bindRaytracingPipelineShaders(getPipelineShaders(serEnabled, ommEnabled, includePortals, pomEnabled, useNrcForImage));
       ctx->traceRays(rayDims.width, rayDims.height, rayDims.depth);
     }

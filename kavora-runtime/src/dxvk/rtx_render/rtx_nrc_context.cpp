@@ -26,6 +26,7 @@
 #include <string>
 #include <mutex>
 #include <array>
+#include <algorithm>
 
 namespace dxvk {
   static const bool g_useCustomCPUMemoryAllocator = false;
@@ -492,16 +493,20 @@ namespace dxvk {
     bufferInfo.deviceAddress = buffer->getDeviceAddress();
   }
 
+  size_t NrcContext::queryCapacity() const {
+    return std::min(m_nrcBuffersAllocation[nrc::BufferIdx::QueryRadianceParams].elementCount,
+                    m_nrcBuffersAllocation[nrc::BufferIdx::QueryRadiance].elementCount);
+  }
+
   void NrcContext::allocateOrCheckAllResources(bool forceAllocate) {
-    nrc::BuffersAllocationInfo bufferAllocations;
-    nrc::vulkan::Context::GetBuffersAllocationInfo(m_nrcContextSettings, bufferAllocations);
+    nrc::vulkan::Context::GetBuffersAllocationInfo(m_nrcContextSettings, m_nrcBuffersAllocation);
 
     for (uint32_t i = 0; i < static_cast<uint32_t>(nrc::BufferIdx::Count); i++) {
       if (forceAllocate) {
         m_buffers[i] = nullptr;
       }
 
-      tryReallocateBuffer(m_buffers[i], m_nrcBuffers[static_cast<nrc::BufferIdx>(i)], bufferAllocations[static_cast<nrc::BufferIdx>(i)]);
+      tryReallocateBuffer(m_buffers[i], m_nrcBuffers[static_cast<nrc::BufferIdx>(i)], m_nrcBuffersAllocation[static_cast<nrc::BufferIdx>(i)]);
     }
   }
 

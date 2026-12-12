@@ -57,6 +57,12 @@ struct NrcArgs {
 
   uint boostEmissives;
   uint wrapPositionsToSceneBounds;
-  uint opticalQueryLimit;
+  uint opticalQueryLimit; // Camera records available after reserving training. Zero disables optical queries.
   uint reuseOpticalLighting;
 };
+
+// Transient, shared by all GBuffer dispatches and direct integration within one frame.
+#define NRC_OPTICAL_FINITE_PAIRS 0u
+#define NRC_OPTICAL_PRIMARY_MISSES 1u
+#define NRC_OPTICAL_NEXT_RANK 2u
+#define NRC_OPTICAL_DEMAND_WORDS 3u
