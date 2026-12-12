@@ -44,7 +44,7 @@ struct NrcArgs {
   uint updateAllowRussianRoulette;
 
   vec2 activeTrainingDimensions;
-  vec2 rcpActiveTrainingDimensions;
+  vec2 renderToCacheOrigin; // XZ translation into the SDK's persistent frame.
 
   vec2 queryToTrainingCoordinateSpace;
   vec2 trainingToQueryCoordinateSpace;

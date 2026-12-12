@@ -117,10 +117,7 @@ u16vec2 calculateUpdatePixelCoordinateFromCombinedCoordinate(
 {
   const uint index = uint(combinedPixelCoordinate.y) * args.camera.resolution.x + combinedPixelCoordinate.x;
   const uint width = uint(args.nrcArgs.activeTrainingDimensions.x);
-  // A rounded reciprocal can place column zero in the preceding row or
-  // the last column in the next. Correct the quotient before narrowing.
-  const uint estimate = uint(float(index) * args.nrcArgs.rcpActiveTrainingDimensions.x);
-  const uint row = estimate + uint(index >= (estimate + 1u) * width) - uint(index < estimate * width);
+  const uint row = index / width;
   return u16vec2(index - row * width, row);
 }
 

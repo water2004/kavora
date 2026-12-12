@@ -25,6 +25,7 @@
 
 #include "rtx/external/NRC.slangh"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
+#include "rtx/pass/nrc/nrc_position.slangh"
 #include "rtx/pass/nrc/nrc_debug_view_utilities.slangh"
 #include "rtx/utility/noise.slangh"
 
@@ -142,13 +143,7 @@ NrcSurfaceAttributes createNrcSurfaceAttributes(
           gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
   const uint8_t materialType = polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction);
 
-  if (cb.nrcArgs.wrapPositionsToSceneBounds)
-  {
-    const vec3 extent = cb.nrcArgs.sceneBoundsMax - cb.nrcArgs.sceneBoundsMin;
-    surfacePosition = cb.nrcArgs.sceneBoundsMin
-      + frac((surfacePosition - cb.nrcArgs.sceneBoundsMin) / extent) * extent;
-  }
-  surfaceAttributes.encodedPosition = NrcEncodePosition(surfacePosition, cb.nrcArgs.nrcConstants);
+  surfaceAttributes.encodedPosition = encodeSurfaceNrcPosition(surfacePosition, cb.nrcArgs);
   surfaceAttributes.roughness = gBufferMemoryPolymorphicSurfaceMaterialInteraction.perceptualRoughness;
   surfaceAttributes.specularF0 = gBufferMemoryPolymorphicSurfaceMaterialInteraction.baseReflectivity;
   surfaceAttributes.diffuseReflectance = gBufferMemoryPolymorphicSurfaceMaterialInteraction.albedo;

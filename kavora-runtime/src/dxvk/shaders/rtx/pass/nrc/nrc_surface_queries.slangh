@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
 
-#include "nrc/Include/NrcHelpers.hlsli"
+#include "rtx/pass/nrc/nrc_position.slangh"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
 
 // Late volume queries may consume only the remaining SDK capacity.
@@ -56,16 +56,6 @@ struct SurfaceNrcQueries
     return index;
   }
 };
-
-NrcEncodedPosition encodeSurfaceNrcPosition(float3 position, NrcArgs args)
-{
-  if (args.wrapPositionsToSceneBounds)
-  {
-    const float3 extent = args.sceneBoundsMax - args.sceneBoundsMin;
-    position = args.sceneBoundsMin + frac((position - args.sceneBoundsMin) / extent) * extent;
-  }
-  return NrcEncodePosition(position, args.nrcConstants);
-}
 
 NrcRadianceParams surfaceNrcParameters(float3 position, OpaqueSurfaceMaterialInteraction material, float3 view)
 {

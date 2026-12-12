@@ -1,0 +1,19 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors.
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "nrc/Include/NrcHelpers.hlsli"
+#include "rtx/pass/nrc_args.h"
+
+// Training vertices and every kind of camera, optical or volume query
+// must encode a given point in the very same NRC coordinate system.
+NrcEncodedPosition encodeSurfaceNrcPosition(float3 position, NrcArgs args)
+{
+  if (args.wrapPositionsToSceneBounds)
+  {
+    const float3 extent = args.sceneBoundsMax - args.sceneBoundsMin;
+    position = args.sceneBoundsMin + frac((position - args.sceneBoundsMin) / extent) * extent;
+  }
+  position.xz += args.renderToCacheOrigin;
+  return NrcEncodePosition(position, args.nrcConstants);
+}

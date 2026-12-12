@@ -21,6 +21,8 @@
 */
 
 #include "rtx_neural_radiance_cache.h"
+
+#include <cmath>
 #include "dxvk_device.h"
 #include "dxvk_objects.h"
 #include "rtx.h"
@@ -467,10 +469,6 @@ namespace dxvk {
       static_cast<float>(m_activeTrainingDimensions.x),
       static_cast<float>(m_activeTrainingDimensions.y) };
 
-    nrcArgs.rcpActiveTrainingDimensions = vec2 {
-      1.f / m_activeTrainingDimensions.x,
-      1.f / m_activeTrainingDimensions.y };
-
     nrcArgs.queryToTrainingCoordinateSpace = vec2 {
       1.f / m_numQueryPixelsPerTrainingPixel.x,
       1.f / m_numQueryPixelsPerTrainingPixel.y };
@@ -479,11 +477,20 @@ namespace dxvk {
       m_numQueryPixelsPerTrainingPixel.x,
       m_numQueryPixelsPerTrainingPixel.y };
 
-    const Vector3 boundsOffset { float(int64_t(m_boundsSceneOrigin.x) - sceneOrigin.x), 0.f,
-                                 float(int64_t(m_boundsSceneOrigin.y) - sceneOrigin.y) };
-    nrcArgs.sceneBoundsMin = m_sceneBoundsMin + boundsOffset;
-    nrcArgs.sceneBoundsMax = m_sceneBoundsMax + boundsOffset;
-    nrcArgs.wrapPositionsToSceneBounds = NrcOptions::wrapPositionsToSceneBounds();
+    // The renderer rebases independently of NRC. Keep SDK coordinates stationary
+    // and reduce the periodic offset before rounding to shader precision.
+    const bool wrap = NrcOptions::wrapPositionsToSceneBounds();
+    const auto translation = [wrap](int32_t current, int32_t initial, float period) {
+      const double delta = double(current) - double(initial);
+      return float(wrap && period > 0.f ? std::remainder(delta, double(period)) : delta);
+    };
+    const Vector3 extent = m_sceneBoundsMax - m_sceneBoundsMin;
+    const Vector3 offset { translation(sceneOrigin.x, m_boundsSceneOrigin.x, extent.x), 0.f,
+                           translation(sceneOrigin.y, m_boundsSceneOrigin.y, extent.z) };
+    nrcArgs.renderToCacheOrigin = vec2 { offset.x, offset.z };
+    nrcArgs.sceneBoundsMin = m_sceneBoundsMin - offset;
+    nrcArgs.sceneBoundsMax = m_sceneBoundsMax - offset;
+    nrcArgs.wrapPositionsToSceneBounds = wrap;
 
     // Calculate half query pixel's offset in update pixel space
     const double epsilon = 0.001;  // A slight bump to bounds to guard more against boundary trailing aliasing
