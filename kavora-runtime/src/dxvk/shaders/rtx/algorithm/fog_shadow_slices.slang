@@ -33,6 +33,15 @@ public float fogShadowRing(float radius)
   return (5.0f * FOG_SHADOW_RINGS) * radius / (1.0f + 4.0f * radius);
 }
 
+// Cell average of smoothstep over the outer radial octave. Factoring the
+// divided difference keeps the result well defined even for vanishing spans.
+// Use the same scalar for analytic visibility and every unresolved RGB term.
+public float fogShadowFarWeight(float2 radii)
+{
+  const float2 t = saturate(2.0f * radii - 1.0f);
+  return saturate(t.x * t.y + (1.0f - 0.5f * (t.x + t.y)) * dot(t, t));
+}
+
 // Heap index 1 is the root. Leaves start at FOG_SHADOW_RINGS.
 public uint2 fogShadowNode(uint slice, uint node)
 {

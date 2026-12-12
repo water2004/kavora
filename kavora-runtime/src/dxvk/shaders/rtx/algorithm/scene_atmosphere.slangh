@@ -9,7 +9,6 @@
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/medium_camera_samples.slangh"
-#include "rtx/algorithm/fog_sky.slangh"
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/packing.slangh"
 import "rtx/concept/camera/camera.slang";
@@ -132,8 +131,7 @@ AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer,
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadiance);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, false, DeferFog>;
   const float4 fogPhase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
-  const float3 exteriorFog = litFog ? evaluateFogSky(fogPhase) : float3(0);
-  const Haze haze = Haze(fog, volume, ray, distance, air, exteriorFog);
+  const Haze haze = Haze(fog, volume, ray, distance, air);
   FogScatterEstimate estimate;
   float2 unusedGuide;
   AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, canSampleCloudScattering>(volume, haze,
@@ -146,8 +144,8 @@ AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer,
     const VolumeRadiance field = fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, origin, direction, estimate.localCentroid());
     const uint packed = colorToRGB9E5(field.evaluate(fogPhase));
     transfer.radiance += estimate.localMass * rgb9e5ToColor(packed);
-    // This constant was integrated only within the slab. Exterior samples retain their full direct source.
-    if (haze.inLocalFog(fogScattering.distance)) packedFogIncident = packed;
+    // The same control is integrated and subtracted over the entire fog path.
+    packedFogIncident = packed;
   }
   if (!DeferFog && any(fogScattering.weight > 0))
   {
@@ -155,12 +153,7 @@ AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer,
     const float3 position = origin + direction * fogScattering.distance;
     transfer.radiance += fogScattering.weight
       * sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, direction, position);
-    const float coverage = fogRadianceCoverage(volume, position);
-    if (coverage > 0.0f)
-    {
-      transfer.radiance += fogScattering.weight * fog.incident(volume, position, direction, volumeHint);
-      transfer.radiance += fogScattering.weight * (1.0f - coverage) * exteriorFog;
-    }
+    transfer.radiance += fogScattering.weight * fog.incident(volume, position, direction, volumeHint);
     fogScattering = {};
   }
   // An opaque prefix has already reached the integral's cutoff. Appending the

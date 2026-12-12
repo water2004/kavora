@@ -30,13 +30,6 @@ public interface WorldRendererTerrainAccess {
     LongSet kavora$queueSectionsForRemix(LongSet sections);
 
     /**
-     * Flags a section for vanilla rebuild if its built-chunk slot still holds
-     * it. A section that has left the window is skipped: slot repositioning
-     * already forces a rebuild when it re-enters.
-     */
-    void kavora$scheduleResidentSectionRebuild(int cx, int sy, int cz);
-
-    /**
      * Forgets that column (cx, cz) was in the region snapshots of its eight
      * neighbour columns' slots, because it unloaded or is being reloaded in
      * place. Its next load then re-flags those slots instead of being dropped

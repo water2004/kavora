@@ -4,6 +4,8 @@
 import "rtx/concept/volume/volume_nrc_grid.slang";
 import "rtx/algorithm/volume_nrc_network.slang";
 
+layout(binding = VOLUME_NRC_SKY_SAMPLES_BINDING)
+Texture2D<float4> SkySamples;
 layout(binding = VOLUME_NRC_FEATURES_BINDING)
 RWStructuredBuffer<VolumeNrcFeature> Features;
 layout(binding = VOLUME_NRC_PARAMETERS_BINDING)
@@ -43,6 +45,9 @@ void publishRows(uint pair)
   const float inverseSamples = rcp(float(max(1, Gradients[VOLUME_NRC_PARAMETER_COUNT])));
   const float retention = 1.0f - rcp(float(cb.volumeArgs.fogCacheMaxSamples));
   const float inferenceBlend = 1.0f - pow(retention, Update.elapsedReferenceFrames);
+  // Only the published decoder converts back to physical units. Keep Adam
+  // and the running mean in training units, including the decoder biases.
+  const float scale = 2 * pair < VOLUME_NRC_WIDTH ? 1.0f : volumeNrcRadianceUnit(SkySamples);
   float2 biases = 0;
   [unroll]
   for (uint lane = 0; lane < 2; lane++)
@@ -57,14 +62,14 @@ void publishRows(uint pair)
         value.x = updateParameter(row, column, inverseSamples, inferenceBlend);
         value.y = updateParameter(row, column + 1, inverseSamples, inferenceBlend);
       }
-      Weights.Store(row * VOLUME_NRC_TENSOR_ROW_BYTES + 2 * column, packHalf2x16(value));
+      Weights.Store(row * VOLUME_NRC_TENSOR_ROW_BYTES + 2 * column, packHalf2x16(value * scale));
     }
     if (row < VOLUME_NRC_PARAMETER_ROWS)
     {
       biases[lane] = updateParameter(row, VOLUME_NRC_WIDTH, inverseSamples, inferenceBlend);
     }
   }
-  Weights.Store(VOLUME_NRC_BIAS_OFFSET + 4 * pair, packHalf2x16(biases));
+  Weights.Store(VOLUME_NRC_BIAS_OFFSET + 4 * pair, packHalf2x16(biases * scale));
 }
 
 [shader("compute")]

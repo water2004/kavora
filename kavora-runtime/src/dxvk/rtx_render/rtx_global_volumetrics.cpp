@@ -219,6 +219,7 @@ namespace dxvk {
       SHADER_SOURCE(VolumeNrcTrainShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_nrc_train)
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
+        TEXTURE2D(VOLUME_NRC_SKY_SAMPLES_BINDING)
         STRUCTURED_BUFFER(VOLUME_NRC_OBSERVATIONS_BINDING)
         STRUCTURED_BUFFER(VOLUME_NRC_SURFACE_RADIANCE_BINDING)
         STRUCTURED_BUFFER(VOLUME_NRC_FEATURES_BINDING)
@@ -234,6 +235,7 @@ namespace dxvk {
       PUSH_CONSTANTS(VolumeNrcUpdate)
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
+        TEXTURE2D(VOLUME_NRC_SKY_SAMPLES_BINDING)
         RW_STRUCTURED_BUFFER(VOLUME_NRC_FEATURES_BINDING)
         RW_STRUCTURED_BUFFER(VOLUME_NRC_PARAMETERS_BINDING)
         STRUCTURED_BUFFER(VOLUME_NRC_GRADIENTS_BINDING)
@@ -972,7 +974,7 @@ namespace dxvk {
       ScopedGpuProfileZone(ctx, "Volume NRC Publish Encoding");
       ctx->bindResourceView(VOLUME_NRC_ENCODING_BINDING, m_volumeNrcEncoding.view, nullptr);
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcEncodeShader::getShader());
-      ctx->dispatch(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS / 8, VOLUME_NRC_BRICKS_Y / 4, VOLUME_NRC_BRICKS_Z / 2);
+      ctx->dispatch(VOLUME_NRC_LEVELS, VOLUME_NRC_BRICKS_Y, 1);
     }
     {
       ScopedGpuProfileZone(ctx, "Volume NRC Batch Inference");
@@ -1009,6 +1011,7 @@ namespace dxvk {
 
   void RtxGlobalVolumetrics::updateVolumeNrc(RtxContext* ctx, const DxvkBufferSlice& radiance) {
     ScopedGpuProfileZone(ctx, "Volume NRC Train");
+    ctx->bindResourceView(VOLUME_NRC_SKY_SAMPLES_BINDING, m_volumeSkySamples.view, nullptr);
     ctx->clearBuffer(m_volumeNrcGradients, 0, m_volumeNrcGradients->info().size, 0);
     ctx->bindResourceBuffer(VOLUME_NRC_OBSERVATIONS_BINDING, DxvkBufferSlice(m_volumeNrcObservations));
     ctx->bindResourceBuffer(VOLUME_NRC_SURFACE_RADIANCE_BINDING, radiance);

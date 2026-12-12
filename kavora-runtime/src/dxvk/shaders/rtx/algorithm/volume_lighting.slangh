@@ -17,13 +17,13 @@ float3 incidentVolumeIrradiance(Sampler3D<float4> atlas, VolumeArgs args, float3
 }
 
 float3 phaseWeightedVolumeRadiance(Sampler3D<float4> atlas, VolumeArgs args,
-  float3 position, float3 direction, float anisotropy)
+  float3 position, float3 direction, float anisotropy, bool water = false)
 {
   if (!usesVolumeNrc(args))
   {
     return args.ambientRadiance;
   }
-  return fogIncidentRadiance(args, atlas, position).evaluate(projectFogPhase(anisotropy, direction));
+  return fogIncidentRadiance(args, atlas, position, water).evaluate(projectFogPhase(anisotropy, direction));
 }
 
 float fogSegmentDensity(VolumeArgs args, float3 from, float3 to, float distance)
@@ -33,22 +33,26 @@ float fogSegmentDensity(VolumeArgs args, float3 from, float3 to, float distance)
     return heightFogBetween(args, from, to);
   }
 
-  const uint steps = uint(clamp(ceil(distance / max(args.noiseFieldSubStepSize, 1e-3f)), 1.0f, 10.0f));
+  // A partial last interval grows continuously. Do not redistribute every
+  // sample when the path crosses a multiple of the noise spacing.
+  const float strata = clamp(distance / max(args.noiseFieldSubStepSize, 1e-3f), 1.0f, 10.0f);
+  const uint steps = uint(ceil(strata));
   const float time = args.densityTimeMS * 0.001f * args.noiseFieldTimeScale;
   const float3 origin = float3(args.fogSceneOrigin.x, 0, args.fogSceneOrigin.y);
   float density = 0;
   [loop]
   for (uint step = 0; step < steps; step++)
   {
-    const float3 a = lerp(from, to, float(step) / float(steps));
-    const float3 b = lerp(from, to, float(step + 1) / float(steps));
+    const float width = min(1.0f, strata - float(step));
+    const float3 a = lerp(from, to, float(step) / strata);
+    const float3 b = lerp(from, to, (float(step) + width) / strata);
     const float4 point = float4(origin + (a + b) * 0.5f, time);
     const float noise = fractalBrownianNoise<4, ValueNoiseSource<false>>(
       point, args.noiseFieldOctaves, args.noiseFieldInitialFrequency, args.noiseFieldLacunarity, args.noiseFieldGain, false);
     const float modulation = saturate(pow(saturate(noise) * args.noiseFieldDensityScale, args.noiseFieldDensityExponent));
-    density += modulation * heightFogBetween(args, a, b);
+    density += width * modulation * heightFogBetween(args, a, b);
   }
-  return density / float(steps);
+  return density / strata;
 }
 
 struct SceneAtmosphereFog : IAtmosphereFog

@@ -153,10 +153,19 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
 
   __init(float2 pixel, bool readFogGuide = false)
   {
-    lastColumn = columnExtent(hazeColumnStride()) - 1;
-    const float2 index = clamp(pixel / float(hazeColumnStride()) - 0.5f, 0.0f, float2(lastColumn));
+    const uint stride = hazeColumnStride();
+    lastColumn = columnExtent(stride) - 1;
+    const float2 index = clamp(pixel / float(stride) - 0.5f, 0.0f, float2(lastColumn));
     baseColumn = uint2(index);
     fraction = frac(index);
+    // Match the center of the truncated final tile used by hazeColumnCameraRay.
+    // Its distance from the preceding center is half the sum of the two widths.
+    const uint2 lastSize = cb.camera.resolution - lastColumn * stride;
+    if (any(lastSize != stride))
+    {
+      const float2 scale = (2.0f * float(stride)) / float2(stride + lastSize);
+      fraction = select(baseColumn + 1 == lastColumn, saturate(fraction * scale), fraction);
+    }
     previousPrefix = emptyAtmosphereSegment();
     this.readFogGuide = readFogGuide;
     fogGuide = FogGuideIntegral();

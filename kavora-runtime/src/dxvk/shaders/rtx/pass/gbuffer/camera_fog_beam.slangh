@@ -9,11 +9,12 @@ import "rtx/algorithm/fog_shadow_slices.slang";
 struct CameraFogBeam : ICameraFogBeam
 {
   static float3 integrateFootprint(uint light, uint slice, uint ring, float2 heights, float2 span,
-    float start, BeerBeam beer, float3 weightedSource, float importance, inout FogScatterEstimate estimate)
+    float start, BeerBeam beer, float3 weightedSource, float importance, inout FogScatterEstimate estimate,
+    inout float2 materialRun)
   {
     const float lowest = min(heights.x, heights.y);
     const float highest = max(heights.x, heights.y);
-    uint open = 0;
+    uint open = 0, transmitting = 0;
     float3 partial = 0;
     [unroll]
     for (uint tap = 0; tap < 4; ++tap)
@@ -22,6 +23,10 @@ struct CameraFogBeam : ICameraFogBeam
       if (lowest >= depths.y)
       {
         ++open;
+      }
+      else if (lowest >= depths.x && highest <= depths.y)
+      {
+        ++transmitting;
       }
       else if (highest >= depths.x)
       {
@@ -44,6 +49,22 @@ struct CameraFogBeam : ICameraFogBeam
         }
       }
     }
+    // Identical material ranges have one density and one visibility query.
+    // Coalesce adjacent full leaves before resampling to preserve stratification
+    // through broad windows and avoid folding the quantile hundreds of times.
+    if (transmitting == 4)
+    {
+      if (materialRun.y != span.x)
+      {
+        estimate.addLight(light, start, materialRun, beer, weightedSource, importance);
+        materialRun.x = span.x;
+      }
+      materialRun.y = span.y;
+    }
+    else if (transmitting > 0)
+    {
+      estimate.addLight(light, start, span, beer, (0.25f * float(transmitting)) * weightedSource, importance);
+    }
     return 0.25f * (partial + (open > 0 ? float(open) * clearFogIntegral(beer, span.x, span.y) : 0.0f));
   }
 
@@ -54,6 +75,7 @@ struct CameraFogBeam : ICameraFogBeam
     const uint past = clamp(uint(ceil(fogShadowRing(end * radialRate))), first + 1, FOG_SHADOW_RINGS);
     float3 lit = 0;
     float clearFrom = 0;
+    float2 materialRun = 0;
     float cursorT = start;
     // Start at the lowest common ancestor of the two endpoint rings. Entirely
     // open sky or solid shadow usually needs just this one bounds lookup.
@@ -81,7 +103,7 @@ struct CameraFogBeam : ICameraFogBeam
         // individual depth comparisons. Average visibility at the receiver.
         lit += clearFogIntegral(beer, clearFrom, span.x);
         lit += integrateFootprint(light, slice, cursor, heights, span, start, beer,
-          visibleSource * weight, importance, estimate);
+          visibleSource * weight, importance, estimate, materialRun);
         clearFrom = span.y;
       }
       else
@@ -98,6 +120,8 @@ struct CameraFogBeam : ICameraFogBeam
       width = cursor & (0u - cursor);
       cursorT = next;
     }
+    if (materialRun.y > materialRun.x)
+      estimate.addLight(light, start, materialRun, beer, visibleSource * weight, importance);
     return weight * (lit + clearFogIntegral(beer, clearFrom, end - start));
   }
 
@@ -117,17 +141,36 @@ struct CameraFogBeam : ICameraFogBeam
     const uint slice = uint(int(floor(row))) & (FOG_SHADOW_SLICES - 1);
     const float f = frac(row);
     const float dz = dot(ray.direction, grid.light);
-    float3 lit = integrateSlice(light, slice, 1.0f - f, radialRate, dz, start, nearEnd,
-      beer, visibleSource, importance, estimate);
-    lit += integrateSlice(light, (slice + 1) % FOG_SHADOW_SLICES, f, radialRate, dz, start, nearEnd,
-      beer, visibleSource, importance, estimate);
-    if (nearEnd < end)
+    // The outer octave has the widest radial texels. Hand visibility to
+    // the directional map there, with one shared source and one reservoir.
+    // A cell can cross either end of the overlap. Clip it first so neither
+    // estimator ever gets weight outside the part of the path it covers.
+    const float transition = radialRate > 0.0f ? min(end, 0.5f / radialRate) : end;
+    float3 lit = 0;
+    [loop]
+    for (float a = start; a < end;)
     {
-      const float length = end - nearEnd;
-      const BeerBeam tail = { length, beer.extinction, beer.prefix(length) };
-      const float3 entry = exp(-beer.extinction * (nearEnd - start));
-      lit += entry * integrateCameraFogBeam<Visibility>(air, light, ray, nearEnd, tail,
-        entry * visibleSource, importance, estimate);
+      const float b = a < transition ? transition : (a < nearEnd ? nearEnd : end);
+      const float farWeight = a < transition ? 0.0f : (a >= nearEnd ? 1.0f :
+        fogShadowFarWeight(float2(a, b) * radialRate));
+      const float3 entry = a == start ? float3(1.0f) : exp(-beer.extinction * (a - start));
+      const BeerBeam span = { b - a, beer.extinction, beer.prefix(b - a) };
+      const float3 source = entry * visibleSource;
+      if (farWeight < 1.0f)
+      {
+        const float nearWeight = 1.0f - farWeight;
+        float3 nearLit = integrateSlice(light, slice, nearWeight * (1.0f - f), radialRate, dz,
+          a, b, span, source, importance, estimate);
+        nearLit += integrateSlice(light, (slice + 1) % FOG_SHADOW_SLICES, nearWeight * f, radialRate, dz,
+          a, b, span, source, importance, estimate);
+        lit += entry * nearLit;
+      }
+      if (farWeight > 0.0f)
+      {
+        lit += (entry * farWeight) * integrateCameraFogBeam<Visibility>(air, light, ray, a, span,
+          source * farWeight, importance, estimate);
+      }
+      a = b;
     }
     return lit;
   }

@@ -43,10 +43,13 @@ float4 sampleVolumeChannel(Sampler3D<float4> atlas, float3 uvw, uint channel)
   return atlas.SampleLevel(float3(uvw.xy, (uvw.z + float(channel)) / 3.0f), 0);
 }
 
-float probeCoverage(float3 probes)
+// The coarsest brick faces evaluate the network on the horizontal mean
+// code at each height. Clamping extends that field beyond the last probes.
+// Water has no air background and retains finite support.
+float levelWeight(VolumeNrcGrid grid, VolumeArgs args, float3 position, bool water)
 {
-  const float3 edge = min(probes, float3(volumeNrcProbeCount) - probes);
-  return saturate(0.5f * min(edge.x, min(edge.y, edge.z)));
+  if (!water && grid.level == VOLUME_NRC_LEVELS - 1) return 1.0f;
+  return grid.window(args.fogCacheCamera, position);
 }
 
 public VolumeRadiance sampleVolumeMoments(Sampler3D<float4> atlas, float3 uvw)
@@ -60,17 +63,16 @@ public VolumeRadiance sampleVolumeMoments(Sampler3D<float4> atlas, float3 uvw)
   return sample;
 }
 
-public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atlas, float3 position, out float remaining)
+public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atlas, float3 position, bool water = false)
 {
   VolumeRadiance sample = {};
-  remaining = 1.0f;
+  float remaining = 1.0f;
   [loop]
   for (uint level = 0; level < VOLUME_NRC_LEVELS; level++)
   {
     const VolumeNrcGrid grid = VolumeNrcGrid(level, args.fogSceneOrigin, args.fogCacheCamera);
     const float3 probes = grid.probeCoordinates(position);
-    // Blend the last brick into the next cascade before reaching its edge.
-    const float weight = remaining * probeCoverage(probes);
+    const float weight = remaining * levelWeight(grid, args, position, water);
     if (weight > 0.0f)
     {
       const VolumeRadiance contribution = sampleVolumeMoments(atlas, grid.textureCoordinates(probes));
@@ -89,15 +91,9 @@ public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atl
   return sample;
 }
 
-public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atlas, float3 position)
-{
-  float remaining;
-  return fogIncidentRadiance(args, atlas, position, remaining);
-}
-
 // Chromatic extinction places each colour's representative source at a different depth.
 public VolumeRadiance fogIncidentRadianceAlongRay(VolumeArgs args, Sampler3D<float4> atlas,
-  float3 origin, float3 direction, float3 distances)
+  float3 origin, float3 direction, float3 distances, bool water = false)
 {
   VolumeRadiance sample = {};
   float3 remaining = 1.0f;
@@ -108,8 +104,9 @@ public VolumeRadiance fogIncidentRadianceAlongRay(VolumeArgs args, Sampler3D<flo
     [unroll]
     for (uint c = 0; c < 3; c++)
     {
-      const float3 probes = grid.probeCoordinates(origin + direction * distances[c]);
-      const float weight = remaining[c] * probeCoverage(probes);
+      const float3 position = origin + direction * distances[c];
+      const float3 probes = grid.probeCoordinates(position);
+      const float weight = remaining[c] * levelWeight(grid, args, position, water);
       if (weight > 0.0f)
       {
         sample.moments[c] += weight * sampleVolumeChannel(atlas, grid.textureCoordinates(probes), c);
@@ -124,12 +121,7 @@ public VolumeRadiance fogIncidentRadianceAlongRay(VolumeArgs args, Sampler3D<flo
 public float fogRadianceCoverage(VolumeArgs args, float3 position)
 {
   const VolumeNrcGrid grid = VolumeNrcGrid(VOLUME_NRC_LEVELS - 1, args.fogSceneOrigin, args.fogCacheCamera);
-  return probeCoverage(grid.probeCoordinates(position));
-}
-
-public bool fogRadianceContains(VolumeArgs args, float3 position)
-{
-  return fogRadianceCoverage(args, position) > 0.0f;
+  return grid.window(args.fogCacheCamera, position);
 }
 
 public float2 fogRadianceInterval(VolumeArgs args, float3 origin, float3 direction)

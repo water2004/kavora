@@ -110,9 +110,7 @@ public class ChunkManager {
     private boolean retainedInstancesHidden;
 
     private final List<BlockDataQueue.QueuedCapture> pending = new ArrayList<>();
-    private final List<BlockDataQueue.EvictedSection> evictedSectionScratch = new ArrayList<>();
-    private static final int MAX_EVICTED_REFLAGS_PER_FRAME = 128;
-    private int pendingCaptureIndex;
+    private int directCaptures;
 
     // Light mutations are native API calls just like mesh uploads. Keep each
     // section's desired state in a resumable task and execute only atomic
@@ -459,7 +457,7 @@ public class ChunkManager {
 
     private int cntCap = -1, cntLightsCulled, cntLightsDrawn, cntLightsBeyondReach, cntReachable, cntWorkerMem, cntPooledDirectMB,
             cntBucketGrows, cntBucketGrowKB, cntPendingBuilds, cntPendingMeshMB, cntCaptureQueue,
-            cntCaptureQueueMB, cntCaptureBackpressure, cntCaptureEvicted, cntLightRebuildsSkipped,
+            cntCaptureQueueMB, cntCaptureDirect, cntCaptureCoalesced, cntLightRebuildsSkipped,
             cntNeighbourReflagsDropped, cntNeighbourReflagsKept, cntIncompleteFirstBuilds, cntPacedChunks,
             cntPacedBacklog, cntChunkApplyUs, cntPacedUnloads, cntPacedUnloadBacklog, cntChunkUnloadUs,
             cntSurfaceScansSeeded, cntReadyMeshes, cntMeshRetireQueue,
@@ -680,8 +678,8 @@ public class ChunkManager {
                 cntRetainedPages = timer.registerCounter("Chunk.RetainedPages");
                 cntCaptureQueue = timer.registerCounter("Chunk.CaptureQueue");
                 cntCaptureQueueMB = timer.registerCounter("Chunk.CaptureQueueMB");
-                cntCaptureBackpressure = timer.registerCounter("Chunk.CaptureBlocked");
-                cntCaptureEvicted = timer.registerCounter("Chunk.CaptureEvicted");
+                cntCaptureDirect = timer.registerCounter("Chunk.CaptureDirect");
+                cntCaptureCoalesced = timer.registerCounter("Chunk.CaptureCoalesced");
                 cntLightRebuildsSkipped = timer.registerCounter("Chunk.LightRebuildsSkipped");
                 cntNeighbourReflagsDropped = timer.registerCounter("Chunk.NeighbourReflagsDropped");
                 cntNeighbourReflagsKept = timer.registerCounter("Chunk.NeighbourReflagsKept");
@@ -720,7 +718,13 @@ public class ChunkManager {
                 drainColumnUnloads(maintenanceDeadline);
                 drainSectionRemovals(maintenanceDeadline);
                 drainLightWork(System.nanoTime() + LIGHT_TIME_BUDGET_NS);
-                int capturesProcessed = drainBlockData();
+                timer.count(cntCaptureQueue, BlockDataQueue.pendingCount());
+                timer.count(cntCaptureQueueMB, BlockDataQueue.pendingBytes() / (1024 * 1024));
+                timer.count(cntCaptureDirect, directCaptures);
+                timer.count(cntCaptureCoalesced, BlockDataQueue.drainCoalesced());
+                int capturesProcessed = directCaptures;
+                directCaptures = 0;
+                capturesProcessed += drainBlockData();
                 timer.count(cntCap, capturesProcessed);
                 genScope.captureCount(capturesProcessed);
                 timer.count(cntWorkerMem, DirectQuadWriter.getTotalAllocatedBytes() / 1024);
@@ -736,11 +740,6 @@ public class ChunkManager {
                 timer.count(cntMeshRetireMB, retirementQueue.pendingRetirementBytes() / (1024 * 1024));
                 timer.count(cntLightOpsPending, pendingLightOps);
                 timer.count(cntLightTasks, lightWorkQueue.size());
-                timer.count(cntCaptureQueue, BlockDataQueue.pendingCount());
-                timer.count(cntCaptureQueueMB, BlockDataQueue.pendingBytes() / (1024 * 1024));
-                timer.count(cntCaptureBackpressure, BlockDataQueue.drainBackpressureWaits());
-                timer.count(cntCaptureEvicted, BlockDataQueue.drainBackpressureEvictions());
-                reflagEvictedSections();
                 timer.count(cntLightRebuildsSkipped, SkippedSectionRebuilds.drainLightOnly());
                 timer.count(cntNeighbourReflagsDropped, SkippedSectionRebuilds.drainNeighbourInSnapshot());
                 timer.count(cntNeighbourReflagsKept, NeighbourReflagFilter.drainKept());
@@ -794,7 +793,7 @@ public class ChunkManager {
     }
     // --- event draining ---
 
-    private void drainColumnUnloads(long deadline) {
+    private void ingestColumnUnloads(ClientLevel world) {
         Long key;
         while ((key = chunkUnloadEvents.poll()) != null) {
             // Cancel light tasks at ingestion, not when the entry reaches the
@@ -802,14 +801,18 @@ public class ChunkManager {
             // an entry can wait minutes, and its retained light ops would latch
             // light backpressure across the whole pipeline in the meantime.
             // A column leaving through this set needs no second cancellation:
-            // a task is only created for a live chunk, and drainBlockData
+            // a task is only created for a live chunk, and applyCapture
             // removes the column from pendingColumnUnloads before creating
             // one. Columns that vanish without an event are the zombie
             // audit's to cancel.
             if (pendingColumnUnloads.add(key)) {
-                cancelLightTasksForColumn((int) (key >> 32), (int) (long) key);
+                cancelLightTasksForColumn(world, (int) (key >> 32), (int) (long) key);
             }
         }
+    }
+
+    private void drainColumnUnloads(long deadline) {
+        ingestColumnUnloads(currentWorld);
         int removed = 0;
         int examined = 0;
         int unloadBudget = columnUnloadBudget();
@@ -849,23 +852,6 @@ public class ChunkManager {
     private int columnUnloadBudget() {
         return MAX_COLUMN_UNLOADS_PER_FRAME + Math.min(
                 MAX_COLUMN_UNLOAD_VALIDATIONS_PER_FRAME / 2, pendingColumnUnloads.size() / 64);
-    }
-
-    /**
-     * Re-flags sections whose captures were sacrificed under backpressure so
-     * vanilla rebuilds them and the capture path runs again.
-     */
-    private void reflagEvictedSections() {
-        evictedSectionScratch.clear();
-        BlockDataQueue.drainEvictedSections(evictedSectionScratch, MAX_EVICTED_REFLAGS_PER_FRAME);
-        if (evictedSectionScratch.isEmpty()) return;
-
-        WorldRendererTerrainAccess worldRenderer =
-                (WorldRendererTerrainAccess) Minecraft.getInstance().levelRenderer;
-        for (BlockDataQueue.EvictedSection section : evictedSectionScratch) {
-            worldRenderer.kavora$scheduleResidentSectionRebuild(
-                    section.x(), section.y(), section.z());
-        }
     }
 
     private void drainSectionRemovals(long deadline) {
@@ -908,83 +894,74 @@ public class ChunkManager {
         return wc != null && wc.getSection(wc.getSectionIndexFromSectionY(sy)).hasOnlyAir();
     }
 
+    /**
+     * Called by Sodium on the render thread. Large result batches can exceed
+     * the coalescing window. Adopt overflow directly, without waiting, dropping
+     * current geometry or creating native meshes in Sodium's upload callback.
+     */
+    public void acceptCapture(BlockDataQueue.QueuedCapture queued) {
+        if (BlockDataQueue.tryStage(queued)) return;
+        ClientLevel world = Minecraft.getInstance().level;
+        if (world == null || (currentWorld != null && currentWorld != world)) {
+            releaseMeshData(queued.data());
+            return;
+        }
+        ingestColumnUnloads(world);
+        if (applyCapture(queued, world)) directCaptures++;
+    }
+
     private int drainBlockData() {
-        if (pendingCaptureIndex >= pending.size()) {
-            pending.clear();
-            pendingCaptureIndex = 0;
-            // Geometry never waits on light bookkeeping: a full capture queue
-            // blocks vanilla's shared chunk workers, so pinning this drain on
-            // light backpressure freezes the whole build pipeline. Light work
-            // stays paced by its own per-frame budget and merely lags.
-            BlockDataQueue.drain(pending);
-        }
-
-        BlockTextureManager tex = textures;
-        int skipped = 0;
+        if (BlockDataQueue.drain(pending) == 0) return 0;
         int processed = 0;
-
-        while (pendingCaptureIndex < pending.size()) {
-            BlockDataQueue.QueuedCapture queued = pending.get(pendingCaptureIndex++);
-            processed++;
-            SectionBlockData cap = queued.data();
-            if (!BlockDataQueue.isCurrent(queued)) {
-                skipped++;
-                releaseMeshData(cap);
-                continue;
+        int index = 0;
+        try {
+            while (index < pending.size()) {
+                if (applyCapture(pending.get(index++), currentWorld)) processed++;
             }
-            SectionPos sp = cap.sectionPos();
-            int cx = sp.getX(), sy = sp.getY(), cz = sp.getZ();
-
-            long chunkKey = packChunkKey(cx, cz);
-            LevelChunk liveChunk = null;
-            if (currentWorld != null) {
-                liveChunk = currentWorld.getChunkSource().getChunk(cx, cz, false);
-            }
-            if (liveChunk == null) {
-                skipped++;
-                releaseMeshData(cap);
-                continue;
-            }
-            if (pendingColumnUnloads.remove(chunkKey)) {
-                // A live capture supersedes an unload event that was deferred
-                // while native mesh retirement was backpressured.
-                LOGGER.debug("Cancelled deferred unload for reloaded chunk ({},{})", cx, cz);
-            }
-
-            int hash = hashCapture(cap);
-
-            TerrainState.SectionEntry newEntry = terrain.addSection(cx, sy, cz, hash, cap.meshData(),
-                    cap.topFaceMask(), cap.bottomFaceMask(),
-                    cap.eastFaceMask(), cap.westFaceMask(),
-                    cap.southFaceMask(), cap.northFaceMask(),
-                    cap.opacityBitmap());
-            TerrainState.SectionEntry oldEntry;
-            if (newEntry == null) {
-                newEntry = terrain.findSection(cx, sy, cz);
-                if (newEntry == null) continue;
-                oldEntry = newEntry;
-            } else {
-                oldEntry = terrain.getReplacedEntry();
-                markColumnDirty(cx, cz, categoryDifferenceMask(
-                        oldEntry != null ? oldEntry.data : null,
-                        newEntry.data), oldEntry != null);
-            }
-            LightSectionKey section = new LightSectionKey(cx, sy, cz);
-            cancelLightTask(section);
-            LightReconcileTask task = new LightReconcileTask(
-                    section, oldEntry, newEntry, cap.lights(), tex);
-            enqueueLightTask(task);
-        }
-
-        if (pendingCaptureIndex >= pending.size()) {
+        } finally {
+            while (index < pending.size()) releaseMeshData(pending.get(index++).data());
             pending.clear();
-            pendingCaptureIndex = 0;
-        }
-
-        if (skipped > 0 && LOGGER.isDebugEnabled()) {
-            LOGGER.debug("Skipped {} stale BlockDataQueue entries for unloaded chunks", skipped);
         }
         return processed;
+    }
+
+    private boolean applyCapture(BlockDataQueue.QueuedCapture queued, ClientLevel world) {
+        SectionBlockData cap = queued.data();
+        SectionPos sp = cap.sectionPos();
+        int cx = sp.x(), sy = sp.y(), cz = sp.z();
+        if (!BlockDataQueue.isCurrent(queued) || world.getChunkSource().getChunk(cx, cz, false) == null) {
+            releaseMeshData(cap);
+            return false;
+        }
+        if (!pendingColumnUnloads.isEmpty()) pendingColumnUnloads.remove(packChunkKey(cx, cz));
+
+        TerrainState.SectionEntry newEntry = terrain.addSection(cx, sy, cz, hashCapture(cap), cap.meshData(),
+                cap.topFaceMask(), cap.bottomFaceMask(),
+                cap.eastFaceMask(), cap.westFaceMask(),
+                cap.southFaceMask(), cap.northFaceMask(),
+                cap.opacityBitmap());
+        TerrainState.SectionEntry oldEntry;
+        if (newEntry == null) {
+            newEntry = terrain.findSection(cx, sy, cz);
+            if (newEntry == null) return false;
+            oldEntry = newEntry;
+        } else {
+            oldEntry = terrain.getReplacedEntry();
+            markColumnDirty(cx, cz, categoryDifferenceMask(
+                    oldEntry != null ? oldEntry.data : null, newEntry.data), oldEntry != null);
+        }
+
+        // Most sections contain no emitters. Cancel an outstanding creation
+        // even when the replacement contains no lights and has none to retire.
+        boolean hasLights = !cap.lights().isEmpty() || (oldEntry != null && oldEntry.lightCount() != 0);
+        if (hasLights || !activeLightTasks.isEmpty()) {
+            LightSectionKey section = new LightSectionKey(cx, sy, cz);
+            cancelLightTask(section);
+            if (hasLights) {
+                enqueueLightTask(new LightReconcileTask(section, oldEntry, newEntry, cap.lights(), textures));
+            }
+        }
+        return true;
     }
 
     private void enqueueLightTask(LightWorkItem task) {
@@ -1060,9 +1037,10 @@ public class ChunkManager {
      * calls this once per unload event, and a single frame can ingest a
      * border-sized burst of them.
      */
-    private void cancelLightTasksForColumn(int cx, int cz) {
-        int topSection = currentWorld.getMaxSectionY() + 1;
-        for (int sy = currentWorld.getMinSectionY(); sy < topSection; sy++) {
+    private void cancelLightTasksForColumn(ClientLevel world, int cx, int cz) {
+        if (activeLightTasks.isEmpty()) return;
+        int topSection = world.getMaxSectionY() + 1;
+        for (int sy = world.getMinSectionY(); sy < topSection; sy++) {
             cancelLightTask(new LightSectionKey(cx, sy, cz));
         }
     }
@@ -1854,7 +1832,7 @@ public class ChunkManager {
             if (chunk == null && terrain.findColumn(cx, cz) != null) {
                 // The column left without an unload event, so nothing has
                 // cancelled its light tasks yet.
-                cancelLightTasksForColumn(cx, cz);
+                cancelLightTasksForColumn(currentWorld, cx, cz);
                 removeColumnDeferred(cx, cz);
                 zombieAuditRemoved++;
                 if (++removedThisFrame >= ZOMBIE_AUDIT_REMOVALS_PER_FRAME) return;
@@ -1911,11 +1889,7 @@ public class ChunkManager {
         clearLightWork();
         retirementQueue.clear();
         currentWorld = null;
-        for (int i = pendingCaptureIndex; i < pending.size(); i++) {
-            releaseMeshData(pending.get(i).data());
-        }
-        pending.clear();
-        pendingCaptureIndex = 0;
+        directCaptures = 0;
         BlockDataQueue.clear();
         SectionLeftRenderSetQueue.clear();
         chunkUnloadEvents.clear();

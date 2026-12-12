@@ -26,23 +26,16 @@ struct LayeredFog : IAtmosphereFog
   static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance) { return 1; }
 };
 
-struct SlabRadiance : IAtmosphereFogRadiance
+// A hard illumination boundary changes the source inside continuous fog.
+float3 indirect(float3 t, float2 zone)
 {
-  float2 bounds;
-  __init(float2 bounds) { this.bounds = bounds; }
-  float2 support(VolumeArgs args, float3 origin, float3 direction) { return bounds; }
-  float3 ambient(VolumeArgs args) { return 0; }
-  float3 incident(VolumeArgs args, float3 position, float3 direction, uint hint) { return 0; }
-  float3 incident(VolumeArgs args, float3 position, float3 direction, uint hint, out float remaining)
-  {
-    remaining = 1;
-    return 0;
-  }
-};
+  const float3 lift = select((t >= zone.x) && (t < zone.y), float3(0.14f, 0.08f, 0.19f), float3(0));
+  return float3(0.8f, 0.46f, 1.25f) + t * float3(0.013f, 0.025f, 0.009f) + lift;
+}
 
 struct TestRay
 {
-  float4 interval; // cache entry, exit, receiver, quantile
+  float4 interval; // light entry, exit, receiver, quantile
   float4 clouds;   // two cloud transmissions at 6 and 16
 };
 StructuredBuffer<TestRay> Cases;
@@ -59,12 +52,16 @@ void main(uint index : SV_DispatchThreadID)
   if (index >= count) return;
   const TestRay test = Cases[index];
   VolumeArgs volume = {};
+  volume.enable = 1;
+  volume.fogLighting = kFogLightingRayTraced;
+  volume.ambientRadiance = float3(0.2f, 0.4f, 0.7f);
   AtmosphereRay ray = {};
   ray.direction = float3(1, 0, 0);
   ray.fogInterval = float2(0, 30);
   const AirTables tables = { AirTable, AirTable, AirSampler, float3(0) };
-  var haze = IntegratedAtmosphereHaze<LayeredFog, SlabRadiance, UnobstructedAir, true, false, true>(
-    SlabRadiance(test.interval.xy), volume, ray, test.interval.z, tables, float3(0.2f, 0.4f, 0.7f));
+  const ClearFogRadiance fog = {};
+  var haze = IntegratedAtmosphereHaze<LayeredFog, ClearFogRadiance, UnobstructedAir, true, false, true>(
+    fog, volume, ray, test.interval.z, tables);
   FogScatterEstimate estimate = FogScatterEstimate(test.interval.w);
   AtmosphereSegment transfer = emptyAtmosphereSegment();
   float2 guide = 0;
@@ -86,13 +83,19 @@ void main(uint index : SV_DispatchThreadID)
   }
   const FogScatterSample sample = estimate.sample();
   const float3 depths = estimate.localCentroid();
-  const float3 incident = float3(0.8f, 0.46f, 1.25f) + depths * float3(0.013f, 0.025f, 0.009f);
-  const uint packed = colorToRGB9E5(incident);
-  const bool inSlab = haze.inLocalFog(sample.distance);
-  const uint subtract = inSlab ? packed : 0;
-  Results[5 * index] = float4(estimate.localMass, sample.distance);
-  Results[5 * index + 1] = float4(depths, float(inSlab));
-  Results[5 * index + 2] = float4(sample.weight, 0);
-  Results[5 * index + 3] = float4(estimate.localMass * rgb9e5ToColor(packed) - sample.weight * rgb9e5ToColor(subtract), 0);
-  Results[5 * index + 4] = float4(transfer.radiance, asfloat(packed));
+  const float2 zone = test.interval.xy;
+  const uint packed = any(estimate.localMass > 0.0f) ? colorToRGB9E5(indirect(depths, zone)) : 0;
+  const float3 proxy = rgb9e5ToColor(packed);
+  const float3 control = estimate.localMass * proxy;
+  const float3 direct = 0.08f + 0.03f * cos(0.11f * sample.distance + float3(0.0f, 0.7f, 1.6f));
+  const float3 incident = direct + indirect(sample.distance.xxx, zone);
+  const float3 radiance = transfer.radiance + control + sample.weight * (incident - proxy);
+  const bool inZone = sample.distance >= zone.x && sample.distance < zone.y;
+  Results[7 * index] = float4(estimate.localMass, sample.distance);
+  Results[7 * index + 1] = float4(depths, float(inZone));
+  Results[7 * index + 2] = float4(sample.weight, 0);
+  Results[7 * index + 3] = float4(control - sample.weight * proxy, 0);
+  Results[7 * index + 4] = float4(transfer.radiance, asfloat(packed));
+  Results[7 * index + 5] = float4(transfer.transmittance, 0);
+  Results[7 * index + 6] = float4(radiance, 0);
 }

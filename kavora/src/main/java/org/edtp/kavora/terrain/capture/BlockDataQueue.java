@@ -4,445 +4,150 @@
  */
 package org.edtp.kavora.terrain.capture;
 
-import org.edtp.kavora.sdk.HardcodedVertex;
-import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.Condition;
-import java.util.concurrent.locks.ReentrantLock;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.SectionPos;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Thread-safe queue that transfers block-gen section data from chunk-build
- * worker threads to the render thread.
+ * Coalesces the section results accepted by Sodium between scene updates.
+ * Workers only acquire tokens. Sodium owns their output until updateWithResult
+ * hands it to the render thread, which is also the consumer of this batch.
+ * Never wait for capacity here or ask Sodium to mesh an accepted result again.
  */
 public final class BlockDataQueue {
-
-    private static final int DEFAULT_MAX_PENDING_ITEMS = 512;
-    private static final long DEFAULT_MAX_PENDING_BYTES = 128L * 1024L * 1024L;
-    private static final int DEFAULT_MAX_DRAIN_ITEMS = 32;
-    private static final long DEFAULT_MAX_DRAIN_BYTES = 8L * 1024L * 1024L;
     private static final int MAX_PENDING_ITEMS = Math.max(16,
-            Integer.getInteger("kavora.blockDataQueue.maxPendingItems", DEFAULT_MAX_PENDING_ITEMS));
-    private static final long MAX_PENDING_BYTES = Math.max(16L * 1024L * 1024L,
-            Long.getLong("kavora.blockDataQueue.maxPendingBytes", DEFAULT_MAX_PENDING_BYTES));
-    private static final int MAX_DRAIN_ITEMS = Math.max(1,
-            Integer.getInteger("kavora.blockDataQueue.maxDrainItems", DEFAULT_MAX_DRAIN_ITEMS));
-    private static final long MAX_DRAIN_BYTES = Math.max(4L * 1024L * 1024L,
-            Long.getLong("kavora.blockDataQueue.maxDrainBytes", DEFAULT_MAX_DRAIN_BYTES));
-    // Total time a producer may block on a full queue before trading the
-    // oldest queued capture for liveness. Producers are vanilla's shared
-    // chunk workers holding ChunkBuilder buffer slots; parking them
-    // indefinitely halts world loading everywhere, so a wedged or outpaced
-    // drain must cost a recapture, never a frozen worker pool.
-    private static final long DEFAULT_PUBLISH_WAIT_BUDGET_NS = Math.max(50_000_000L,
-            Long.getLong("kavora.blockDataQueue.publishWaitBudgetNs", 500_000_000L));
-    private static volatile long publishWaitBudgetNs = DEFAULT_PUBLISH_WAIT_BUDGET_NS;
-    private static final long EVICTION_RETRY_WAIT_NS = 50_000_000L;
+            Integer.getInteger("kavora.blockDataQueue.maxPendingItems", 512));
+    private static final long MAX_PENDING_BYTES = Math.max(16L << 20,
+            Long.getLong("kavora.blockDataQueue.maxPendingBytes", 128L << 20));
 
-    private static final AtomicLong BACKPRESSURE_WAITS = new AtomicLong();
-    private static final AtomicLong BACKPRESSURE_EVICTIONS = new AtomicLong();
-    private static final AtomicLong NEXT_CHUNK_TOKEN = new AtomicLong();
-    private static final AtomicLong NEXT_QUEUE_GENERATION = new AtomicLong();
-    private static final AtomicReference<QueueState> STATE =
-            new AtomicReference<>(new QueueState(allocateQueueGeneration()));
-
-    /** World generation and chunk incarnation latched together at capture start. */
     public record CaptureToken(long queueGeneration, long chunkToken) {}
-
-    /** Captured data retains its identity until the render thread applies it. */
     public record QueuedCapture(SectionBlockData data, CaptureToken capture) {}
 
-    /**
-     * Section whose capture was sacrificed under backpressure. The render
-     * thread must re-flag it for vanilla rebuild or its terrain stays stale
-     * until an unrelated update touches it.
-     */
-    public record EvictedSection(int x, int y, int z) {}
-
-    private record QueuedSectionData(QueuedCapture capture, long bytes) {}
-
-    private static final class QueueState {
-        final long generation;
-        final ConcurrentLinkedQueue<QueuedSectionData> queue = new ConcurrentLinkedQueue<>();
-        final ConcurrentHashMap<Long, Long> chunkTokens = new ConcurrentHashMap<>();
-        final AtomicInteger reservedItems = new AtomicInteger();
-        final AtomicLong reservedBytes = new AtomicLong();
-        final AtomicInteger pendingItems = new AtomicInteger();
-        final AtomicLong pendingBytes = new AtomicLong();
-        final AtomicInteger activePublishers = new AtomicInteger();
-        final AtomicBoolean closed = new AtomicBoolean();
-        final ReentrantLock capacityLock = new ReentrantLock();
-        final Condition capacityChanged = capacityLock.newCondition();
-        final AtomicInteger capacityWaiters = new AtomicInteger();
-        final ConcurrentLinkedQueue<EvictedSection> evictedSections =
-                new ConcurrentLinkedQueue<>();
-
-        QueueState(long generation) {
-            this.generation = generation;
-        }
-
-        void close() {
-            if (!closed.compareAndSet(false, true)) return;
-            signalCapacityWaiters();
-            discardRetiredDataIfQuiescent();
-        }
-
-        void signalCapacityWaiters() {
-            if (capacityWaiters.get() == 0) return;
-            capacityLock.lock();
-            try {
-                capacityChanged.signalAll();
-            } finally {
-                capacityLock.unlock();
-            }
-        }
-
-        void discardRetiredDataIfQuiescent() {
-            if (closed.get() && activePublishers.get() == 0) {
-                QueuedSectionData retired;
-                while ((retired = queue.poll()) != null) {
-                    releaseMeshData(retired.capture.data());
-                }
-            }
-        }
-    }
+    // One short critical section covers token issuance, invalidation and ownership
+    // transfer. No world lookups, native calls or worker waits under this lock.
+    private static final Long2ObjectOpenHashMap<CaptureToken> tokens = new Long2ObjectOpenHashMap<>();
+    private static final Long2ObjectLinkedOpenHashMap<ArrayList<QueuedCapture>> columns =
+            new Long2ObjectLinkedOpenHashMap<>();
+    private static long generation;
+    private static long nextToken;
+    private static int pendingItems;
+    private static long pendingBytes;
+    private static int coalesced;
 
     private BlockDataQueue() {}
 
-    /** Returns the current capture identity, creating a live chunk incarnation if needed. */
-    public static CaptureToken beginCapture(int cx, int cz) {
-        QueueState state = STATE.get();
+    public static synchronized CaptureToken beginCapture(int cx, int cz) {
         long key = packChunkKey(cx, cz);
-        long chunkToken = state.chunkTokens.computeIfAbsent(
-                key, ignored -> allocateChunkToken());
-        return new CaptureToken(state.generation, chunkToken);
+        CaptureToken token = tokens.get(key);
+        if (token == null) {
+            token = new CaptureToken(generation, ++nextToken);
+            tokens.put(key, token);
+        }
+        return token;
     }
 
-    /** Invalidates captures that began before this chunk-unload event. */
-    public static void markChunkUnloaded(int cx, int cz) {
-        QueueState state = STATE.get();
-        state.chunkTokens.remove(packChunkKey(cx, cz));
-        state.signalCapacityWaiters();
+    public static synchronized boolean isCurrent(QueuedCapture queued) {
+        SectionPos pos = queued.data().sectionPos();
+        return queued.capture().equals(tokens.get(packChunkKey(pos.x(), pos.z())));
     }
 
     /**
-     * Called with the identity captured at SectionBuilder.build HEAD. Takes over
-     * the capture's mesh data: it is released here when the capture is dropped
-     * and otherwise travels to the render thread with the queue entry.
+     * Takes ownership on success, including when rejecting a stale result.
+     * On overflow the caller still owns the result and must apply it directly
+     * to the CPU terrain state. Even a single oversized section can make progress.
      */
-    public static void enqueue(SectionBlockData data, CaptureToken capture) {
-        QueueState state = STATE.get();
-        if (state.generation != capture.queueGeneration()
-                || !isCurrentChunkToken(state, data, capture.chunkToken())) {
-            releaseMeshData(data);
-            return;
-        }
-
-        long bytes = estimateBytes(data);
-        if (!acquireCapacity(state, data, capture, bytes)) {
-            releaseMeshData(data);
-            return;
-        }
-
-        if (!beginPublish(state)) {
-            releaseCapacity(state, bytes);
-            state.signalCapacityWaiters();
-            releaseMeshData(data);
-            return;
-        }
-        try {
-            if (!isCaptureCurrent(state, data, capture)) {
-                releaseCapacity(state, bytes);
-                state.signalCapacityWaiters();
-                releaseMeshData(data);
-                return;
-            }
-
-            // Publish accounting before the queue node so the render thread can
-            // never consume an entry whose counters have not yet been charged.
-            state.pendingItems.incrementAndGet();
-            state.pendingBytes.addAndGet(bytes);
-            state.queue.add(new QueuedSectionData(new QueuedCapture(data, capture), bytes));
-        } finally {
-            endPublish(state);
-        }
-    }
-
-    /**
-     * Called from the render thread once per frame.
-     * Drains a bounded amount of pending block-gen data into the provided list and returns the count.
-     */
-    public static int drain(List<QueuedCapture> out) {
-        QueueState state = STATE.get();
-        int removedCount = 0;
-        int outputCount = 0;
-        long bytes = 0;
-        while (true) {
-            QueuedSectionData next = state.queue.peek();
-            if (next == null) {
-                break;
-            }
-            if (removedCount >= MAX_DRAIN_ITEMS
-                    || (removedCount > 0 && (bytes >= MAX_DRAIN_BYTES
-                    || next.bytes > MAX_DRAIN_BYTES - bytes))) {
-                break;
-            }
-
-            next = state.queue.poll();
-            if (next == null) continue;
-
-            state.pendingItems.decrementAndGet();
-            state.pendingBytes.addAndGet(-next.bytes);
-            releaseCapacity(state, next.bytes);
-
-            if (isCurrent(next.capture)) {
-                out.add(next.capture);
-                outputCount++;
-            } else {
-                releaseMeshData(next.capture.data());
-            }
-            removedCount++;
-            bytes += next.bytes;
-        }
-        if (removedCount > 0) state.signalCapacityWaiters();
-        return outputCount;
-    }
-
-    /** Discards all pending data (e.g. on world unload). */
-    public static void clear() {
-        QueueState retired = STATE.getAndSet(new QueueState(allocateQueueGeneration()));
-        retired.close();
-    }
-
-    public static int pendingCount() {
-        return STATE.get().pendingItems.get();
-    }
-
-    public static long pendingBytes() {
-        return STATE.get().pendingBytes.get();
-    }
-
-    public static long drainBackpressureWaits() {
-        return BACKPRESSURE_WAITS.getAndSet(0);
-    }
-
-    /** Current captures sacrificed under backpressure, each costing one recapture. */
-    public static long drainBackpressureEvictions() {
-        return BACKPRESSURE_EVICTIONS.getAndSet(0);
-    }
-
-    /**
-     * Drains sections whose captures were sacrificed under backpressure so the
-     * render thread can re-flag them for vanilla rebuild. World changes drop
-     * stale entries with the rest of the queue state.
-     */
-    public static int drainEvictedSections(List<EvictedSection> out, int maxItems) {
-        QueueState state = STATE.get();
-        int drained = 0;
-        EvictedSection section;
-        while (drained < maxItems && (section = state.evictedSections.poll()) != null) {
-            out.add(section);
-            drained++;
-        }
-        return drained;
-    }
-
-    /** Revalidates data retained by the render thread across a frame boundary. */
-    public static boolean isCurrent(QueuedCapture queued) {
-        QueueState state = STATE.get();
-        CaptureToken capture = queued.capture();
-        return state.generation == capture.queueGeneration()
-                && !state.closed.get()
-                && isCurrentChunkToken(state, queued.data(), capture.chunkToken());
-    }
-
-    static int trackedChunkCount() {
-        return STATE.get().chunkTokens.size();
-    }
-
-    static int maxPendingItemsForTest() {
-        return MAX_PENDING_ITEMS;
-    }
-
-    static long maxPendingBytesForTest() {
-        return MAX_PENDING_BYTES;
-    }
-
-    /** Applies to producers that start waiting afterwards; returns the previous budget. */
-    static long setPublishWaitBudgetNsForTest(long nanos) {
-        long previous = publishWaitBudgetNs;
-        publishWaitBudgetNs = nanos;
-        return previous;
-    }
-
-    private static boolean acquireCapacity(QueueState state, SectionBlockData data,
-                                           CaptureToken capture, long bytes) {
-        if (!isCaptureCurrent(state, data, capture)) return false;
-        if (tryReserveCapacity(state, bytes)) return true;
-
-        // WorldRenderer can rebuild nearby chunks synchronously. It is also
-        // the sole consumer, so waiting here would prevent the queue from ever
-        // freeing capacity. Worker captures remain subject to both bounds.
-        if (isRenderThread()) {
-            state.reservedItems.incrementAndGet();
-            state.reservedBytes.addAndGet(bytes);
+    public static synchronized boolean tryStage(QueuedCapture queued) {
+        if (!isCurrent(queued)) {
+            releaseMeshData(queued.data());
             return true;
         }
-
-        // Latched once per wait: a budget change applies to producers that
-        // begin waiting afterwards, never to one already counted as waiting.
-        long waitBudgetNs = publishWaitBudgetNs;
-        BACKPRESSURE_WAITS.incrementAndGet();
-        try {
-            state.capacityLock.lockInterruptibly();
-            state.capacityWaiters.incrementAndGet();
-            try {
-                while (isCaptureCurrent(state, data, capture)) {
-                    if (tryReserveCapacity(state, bytes)) return true;
-                    if (waitBudgetNs > 0L) {
-                        waitBudgetNs = state.capacityChanged.awaitNanos(waitBudgetNs);
-                        continue;
-                    }
-                    // The drain freed no room for the whole wait budget, so it
-                    // is wedged or hopelessly outpaced. Trade the oldest queued
-                    // captures for liveness; FIFO order makes the head the most
-                    // stale entry and exactly what the drain would consume next.
-                    if (evictIntoReservation(state, data, bytes)) return true;
-                    // Capacity is held by reservations still in flight
-                    // between reserve and enqueue; re-arm a short wait.
-                    waitBudgetNs = EVICTION_RETRY_WAIT_NS;
-                }
-                return false;
-            } finally {
-                state.capacityWaiters.decrementAndGet();
-                state.capacityLock.unlock();
+        SectionBlockData data = queued.data();
+        SectionPos pos = data.sectionPos();
+        long key = packChunkKey(pos.x(), pos.z());
+        ArrayList<QueuedCapture> sections = columns.get(key);
+        if (sections != null) {
+            // A column normally holds only a handful of visible vertical sections.
+            for (int i = 0; i < sections.size(); i++) {
+                if (sections.get(i).data().sectionPos().y() != pos.y()) continue;
+                // Remove even if the replacement goes straight to the consumer.
+                // Otherwise the older mesh would overwrite it at the next drain.
+                discard(sections.remove(i));
+                coalesced++;
+                break;
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        }
+        long bytes = estimateBytes(data);
+        if (pendingItems >= MAX_PENDING_ITEMS || bytes > MAX_PENDING_BYTES - pendingBytes) {
+            if (sections != null && sections.isEmpty()) columns.remove(key);
             return false;
         }
-    }
-
-    /**
-     * Consumes queue heads without publishing them until their reservations
-     * cover {@code bytes}, then hands that reservation to the caller. Handing
-     * capacity over directly, rather than releasing it and reserving again,
-     * keeps a lockless fast-path producer from taking it first and forcing a
-     * needless second eviction. Returns false once the queue runs empty, with
-     * everything consumed released again.
-     */
-    private static boolean evictIntoReservation(QueueState state, SectionBlockData incoming,
-                                                long bytes) {
-        long held = evictQueueHead(state, incoming);
-        if (held < 0L) return false;
-
-        int foldedItems = 0;
-        while (!tryReserveBytes(state, held, bytes)) {
-            long next = evictQueueHead(state, incoming);
-            if (next < 0L) {
-                releaseCapacity(state, held);
-                state.signalCapacityWaiters();
-                return false;
-            }
-            // Every further head brings an item slot the caller does not need.
-            state.reservedItems.decrementAndGet();
-            foldedItems++;
-            held += next;
+        if (sections == null) {
+            sections = new ArrayList<>(4);
+            columns.put(key, sections);
         }
-        if (foldedItems > 0 || held > bytes) state.signalCapacityWaiters();
+        sections.add(queued);
+        pendingItems++;
+        pendingBytes += bytes;
         return true;
     }
 
-    /**
-     * Consumes the queue head without publishing it and returns its byte
-     * reservation, which the caller now owns together with its item slot; -1
-     * when the queue is empty. A current head for another section is recorded
-     * so the render thread can re-flag it for vanilla rebuild. A head whose
-     * chunk already unloaded needs no recapture, and one for the incoming
-     * section is superseded by the capture about to be published.
-     */
-    private static long evictQueueHead(QueueState state, SectionBlockData incoming) {
-        QueuedSectionData head = state.queue.poll();
-        if (head == null) return -1L;
-
-        state.pendingItems.decrementAndGet();
-        state.pendingBytes.addAndGet(-head.bytes);
-        releaseMeshData(head.capture.data());
-
-        SectionPos sacrificed = head.capture.data().sectionPos();
-        if (isCurrent(head.capture) && !sacrificed.equals(incoming.sectionPos())) {
-            BACKPRESSURE_EVICTIONS.incrementAndGet();
-            state.evictedSections.add(new EvictedSection(
-                    sacrificed.getX(), sacrificed.getY(), sacrificed.getZ()));
+    public static synchronized void markChunkUnloaded(int cx, int cz) {
+        long key = packChunkKey(cx, cz);
+        tokens.remove(key);
+        var sections = columns.remove(key);
+        if (sections != null) {
+            for (int i = 0; i < sections.size(); i++) discard(sections.get(i));
         }
-        return head.bytes;
     }
 
-    private static boolean tryReserveCapacity(QueueState state, long bytes) {
-        if (state.closed.get() || !tryReserveItem(state)) return false;
-        if (tryReserveBytes(state, 0L, bytes)) return true;
-
-        state.reservedItems.decrementAndGet();
-        state.signalCapacityWaiters();
-        return false;
-    }
-
-    private static boolean tryReserveItem(QueueState state) {
-        while (true) {
-            int items = state.reservedItems.get();
-            if (items >= MAX_PENDING_ITEMS) return false;
-            if (state.reservedItems.compareAndSet(items, items + 1)) return true;
-        }
+    private static void discard(QueuedCapture queued) {
+        pendingItems--;
+        pendingBytes -= estimateBytes(queued.data());
+        releaseMeshData(queued.data());
     }
 
     /**
-     * Moves the caller's byte reservation from {@code held} (zero for a fresh
-     * one) to {@code wanted}. Growth must fit beside everyone else's
-     * reservations, except that a lone capture is always admitted so an
-     * oversized section can never starve on an otherwise empty queue.
+     * This is a transfer of references, not a vertex upload. The actual merges
+     * and native page installs have separate budgets in ChunkManager.
      */
-    private static boolean tryReserveBytes(QueueState state, long held, long wanted) {
-        while (true) {
-            long reserved = state.reservedBytes.get();
-            long others = reserved - held;
-            if (wanted > held && others > 0 && wanted > MAX_PENDING_BYTES - others) return false;
-            if (state.reservedBytes.compareAndSet(reserved, reserved + wanted - held)) return true;
+    public static synchronized int drain(List<QueuedCapture> out) {
+        int count = pendingItems;
+        while (!columns.isEmpty()) {
+            var sections = columns.removeFirst();
+            for (int i = 0; i < sections.size(); i++) out.add(sections.get(i));
         }
+        pendingItems = 0;
+        pendingBytes = 0;
+        return count;
     }
 
-    private static void releaseCapacity(QueueState state, long bytes) {
-        state.reservedBytes.addAndGet(-bytes);
-        state.reservedItems.decrementAndGet();
+    public static synchronized void clear() {
+        generation++;
+        tokens.clear();
+        while (!columns.isEmpty()) {
+            var sections = columns.removeFirst();
+            for (int i = 0; i < sections.size(); i++) releaseMeshData(sections.get(i).data());
+        }
+        pendingItems = 0;
+        pendingBytes = 0;
+        coalesced = 0;
     }
 
-    private static boolean beginPublish(QueueState state) {
-        state.activePublishers.incrementAndGet();
-        if (!state.closed.get() && STATE.get() == state) return true;
-        endPublish(state);
-        return false;
+    public static synchronized int pendingCount() { return pendingItems; }
+    public static synchronized long pendingBytes() { return pendingBytes; }
+
+    public static synchronized int drainCoalesced() {
+        int result = coalesced;
+        coalesced = 0;
+        return result;
     }
 
-    private static void endPublish(QueueState state) {
-        state.activePublishers.decrementAndGet();
-        state.discardRetiredDataIfQuiescent();
-    }
-
-    private static boolean isCaptureCurrent(QueueState state, SectionBlockData data,
-                                            CaptureToken capture) {
-        return STATE.get() == state
-                && !state.closed.get()
-                && state.generation == capture.queueGeneration()
-                && isCurrentChunkToken(state, data, capture.chunkToken());
-    }
-
-    private static boolean isRenderThread() {
-        return Thread.currentThread().getName().equals("Render thread");
-    }
+    static synchronized int trackedChunkCount() { return tokens.size(); }
+    static int maxPendingItemsForTest() { return MAX_PENDING_ITEMS; }
+    static long maxPendingBytesForTest() { return MAX_PENDING_BYTES; }
 
     private static long estimateBytes(SectionBlockData data) {
         long bytes = 128;
@@ -468,29 +173,6 @@ public final class BlockDataQueue {
         if (mesh != null) {
             mesh.release();
         }
-    }
-
-    private static boolean isCurrentChunkToken(QueueState state, SectionBlockData data,
-                                               long captureChunkToken) {
-        Long current = state.chunkTokens.get(packChunkKey(
-                data.sectionPos().getX(), data.sectionPos().getZ()));
-        return current != null && current == captureChunkToken;
-    }
-
-    private static long allocateChunkToken() {
-        long token = NEXT_CHUNK_TOKEN.incrementAndGet();
-        if (token == 0) {
-            throw new IllegalStateException("Chunk capture token space exhausted");
-        }
-        return token;
-    }
-
-    private static long allocateQueueGeneration() {
-        long generation = NEXT_QUEUE_GENERATION.incrementAndGet();
-        if (generation == 0) {
-            throw new IllegalStateException("Block-data queue generation space exhausted");
-        }
-        return generation;
     }
 
     private static long packChunkKey(int cx, int cz) {

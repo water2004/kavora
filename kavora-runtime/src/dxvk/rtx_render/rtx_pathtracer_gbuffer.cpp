@@ -33,7 +33,6 @@
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
-#include "rtx/pass/volumetrics/volume_sky_sampling.h"
 #include "rtx/pass/gbuffer/gbuffer_water_bindings.h"
 #include "rtx/pass/gbuffer/primary_haze_cache.h"
 #include "rtx/concept/surface_material/surface_material_hitgroup.h"
@@ -102,7 +101,6 @@ namespace dxvk {
         STRUCTURED_BUFFER(GBUFFER_BINDING_RAIN_GROUND_COLUMNS)
 
         SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
-        TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
 
         TEXTURE2D(GBUFFER_BINDING_COMPACTED_PIXEL_INDICES_INPUT)
         TEXTURE2D(GBUFFER_BINDING_RADIANCE_CACHE_UPDATE_QUERY_RESERVOIR_INPUT)
@@ -231,7 +229,6 @@ namespace dxvk {
         STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
         STRUCTURED_BUFFER(GBUFFER_BINDING_VOLUME_NRC_WEIGHTS)
         SAMPLER3D(GBUFFER_BINDING_VOLUME_NRC_ENCODING)
-        TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT)
         SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
@@ -665,17 +662,16 @@ namespace dxvk {
     static_assert(GBUFFER_PRIMARY_ATMOSPHERE_WORDS == 7);
     static_assert(GBUFFER_PRIMARY_TAIL_WORDS == 7);
     static_assert(GBUFFER_PSR_STATE_WORDS == 18);
-    // At most one water column per pixel. The already allocated PSR fog queue
-    // covers all primary continuations and their simultaneously live water columns.
-    static_assert(GBUFFER_PRIMARY_INTERSECTION_WORDS + GBUFFER_PRIMARY_ATMOSPHERE_WORDS
-      + GBUFFER_PRIMARY_TAIL_WORDS + GBUFFER_HAZE_QUERY_WORDS <= GBUFFER_PSR_STATE_WORDS + GBUFFER_PSR_FOG_QUERY_WORDS);
     const VkDeviceSize pixels = VkDeviceSize(rayDims.width) * rayDims.height;
     const uint32_t hazeStride = hazeColumnStride(volume);
     const VkDeviceSize hazeColumns = VkDeviceSize(util::ceilDivide(rayDims.width, hazeStride)) * util::ceilDivide(rayDims.height, hazeStride);
     const VkDeviceSize atmosphereWords = volume.enable || volume.clouds.enable || volume.air.enable
       ? hazeColumns * GBUFFER_HAZE_COLUMN_WORDS : 0;
+    // Air columns expire before primary continuations. Water queries remain live
+    // after the continuation slab, even when primary-only lighting skips PSR fog.
+    const VkDeviceSize waterWords = volume.waterScatters ? hazeColumns * GBUFFER_HAZE_QUERY_WORDS : 0;
     const VkDeviceSize primaryWords = pixels * (GBUFFER_PRIMARY_INTERSECTION_WORDS + GBUFFER_PRIMARY_ATMOSPHERE_WORDS)
-      + std::max(pixels * GBUFFER_PRIMARY_TAIL_WORDS, atmosphereWords);
+      + std::max(pixels * GBUFFER_PRIMARY_TAIL_WORDS + waterWords, atmosphereWords);
     const VkDeviceSize psrWords = pixels * (GBUFFER_PSR_STATE_WORDS
       + (usesPsrFogQueries(volume) ? GBUFFER_PSR_FOG_QUERY_WORDS : 0));
     ensurePathBuffer(m_pathStorage, std::max(psrWords, primaryWords) * sizeof(uint32_t),
@@ -769,7 +765,6 @@ namespace dxvk {
     const RtxGlobalVolumetrics& globalVolumetrics = ctx->getCommonObjects()->metaGlobalVolumetrics();
     ctx->bindResourceView(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT, globalVolumetrics.getFilteredRadiance().view, nullptr);
     ctx->bindResourceSampler(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT, linearClampSampler);
-    ctx->bindResourceView(VOLUME_FOG_SKY_MOMENTS_BINDING, globalVolumetrics.getSkySamples(), nullptr);
 
     ctx->bindResourceView(GBUFFER_BINDING_SKYMATTE, ctx->getResourceManager().getSkyMatte(ctx).view, nullptr);
     ctx->bindResourceSampler(GBUFFER_BINDING_SKYMATTE, linearClampSampler);

@@ -8,7 +8,7 @@ float3 waterIncidentRadiance(float3 position, float3 direction, SamplerState air
 {
   const VolumeArgs volume = cb.volumeArgs;
   float3 incident = phaseWeightedVolumeRadiance(VolumeFilteredRadiance,
-    volume, position, direction, volume.waterAnisotropy);
+    volume, position, direction, volume.waterAnisotropy, true);
   if (volume.air.enable)
   {
     incident += sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume,

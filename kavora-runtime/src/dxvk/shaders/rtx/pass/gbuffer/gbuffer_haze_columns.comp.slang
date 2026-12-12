@@ -20,7 +20,6 @@ layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
 Sampler3D<float4> VolumeFilteredRadiance;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
-#include "rtx/algorithm/fog_sky.slangh"
 #include "rtx/algorithm/material_medium.slangh"
 import "rtx/algorithm/volume_optical_sampling.slang";
 
@@ -71,14 +70,42 @@ HazeReceivers hazeSceneDepths(uint2 begin, uint2 end)
   return receivers;
 }
 
-void sortHazeDepths(inout float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS], float end)
+// Subdivide the fog between finite receiver depths in the logarithmic
+// distance coordinate of FogTransportGrid. A sky-only column has no span.
+float3 interiorFogDepths(HazeReceivers receivers, float2 fog, float worldToKilometers)
 {
-  // The last slot owns the terminal transfer. Clipped interior anchors are
-  // identical to it and can instead use the implicit identity at distance zero.
+  const float begin = max(receivers.nearest, fog.x);
+  const float end = min(receivers.farthest, fog.y);
+  if (end <= begin) return 0;
+  const float spacing = fogGridSpacing(worldToKilometers);
+  const float a = begin - fog.x + spacing;
+  const float b = end - fog.x + spacing;
+  if (b <= 2.0f * a) return 0;
+  // Grow new knots from existing ones to avoid a jump at each threshold.
+  const float ratio = b / a;
+  const float middle = sqrt(a * b);
+  const float center = lerp(begin, fog.x + (middle - spacing), saturate(ratio - 2.0f));
+  float3 splits = float3(center, 0.0f, 0.0f);
+  if (ratio > 4.0f)
+  {
+    const float2 quarters = fog.x + (sqrt(middle * float2(a, b)) - spacing);
+    splits.yz = lerp(center.xx, quarters, saturate(ratio - 4.0f));
+  }
+  return splits;
+}
+
+void sortHazeDepths(inout float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS], float end, float3 splits)
+{
+  // Only reuse the implicit identity and duplicate terminal slots. Keep all
+  // original interior anchors, including both changes of sampling proposal.
   [unroll]
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS - 1; ++i)
   {
-    if (depths[i] >= end) depths[i] = 0.0f;
+    if (depths[i] <= 0.0f || depths[i] >= end)
+    {
+      depths[i] = splits.x;
+      splits = float3(splits.yz, 0.0f);
+    }
   }
   [unroll]
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS - 1; ++i)
@@ -106,11 +133,9 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, HazeReceivers receiver
   // The uppermost anchor covers the end of all radiance-producing media.
   float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = { finiteNear, finiteFar, fog.x, fog.y,
     lerp(air.x, air.y, 0.03125f), lerp(air.x, air.y, 0.125f), lerp(air.x, air.y, 0.5f), end };
-  sortHazeDepths(depths, end);
-  const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, ray.direction);
-  const float3 exteriorFog = hasLitFog(volume) && fog.y > fog.x ? evaluateFogSky(phase) : float3(0);
+  sortHazeDepths(depths, end, interiorFogDepths(receivers, fog, volume.air.worldToKilometers));
   var haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, true, false, CameraFogBeam>(
-    NeuralFogRadiance(VolumeFilteredRadiance), volume, ray, end, airTables, exteriorFog);
+    NeuralFogRadiance(VolumeFilteredRadiance), volume, ray, end, airTables);
   const uint base = hazeColumnOffset(column);
   FogScatterEstimate estimate = FogScatterEstimate(ray.lightingSampleOffset);
   AtmosphereSegment prefix = emptyAtmosphereSegment();

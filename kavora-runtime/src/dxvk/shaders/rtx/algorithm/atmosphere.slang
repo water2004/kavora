@@ -79,10 +79,8 @@ public struct ClearAtmosphereFog : IAtmosphereFog
 
 public interface IAtmosphereFogRadiance
 {
-  float2 support(VolumeArgs args, float3 origin, float3 direction);
   float3 ambient(VolumeArgs args);
   float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint);
-  float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint, out float remaining);
 };
 
 public struct NeuralFogRadiance : IAtmosphereFogRadiance
@@ -96,19 +94,8 @@ public struct NeuralFogRadiance : IAtmosphereFogRadiance
 
   public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint)
   {
-    float remaining;
-    return incident(args, position, direction, volumeHint, remaining);
-  }
-
-  public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint, out float remaining)
-  {
-    return fogIncidentRadiance(args, radiance, position, remaining)
+    return fogIncidentRadiance(args, radiance, position)
       .evaluate(projectFogPhase(args.volumetricFogAnisotropy, direction));
-  }
-
-  public float2 support(VolumeArgs args, float3 origin, float3 direction)
-  {
-    return fogRadianceInterval(args, origin, direction);
   }
 
   public float3 ambient(VolumeArgs args) { return args.ambientRadiance; }
@@ -116,15 +103,8 @@ public struct NeuralFogRadiance : IAtmosphereFogRadiance
 
 public struct ClearFogRadiance : IAtmosphereFogRadiance
 {
-  public float2 support(VolumeArgs args, float3 origin, float3 direction) { return 0; }
   public float3 ambient(VolumeArgs args) { return 0; }
   public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint) { return 0; }
-
-  public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint, out float remaining)
-  {
-    remaining = 1.0f;
-    return 0;
-  }
 }
 
 public float3 atmosphereTransmittance<Fog : IAtmosphereFog>(VolumeArgs args,
@@ -286,31 +266,37 @@ public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightV
   return result;
 }
 
-// The density range owns the quadrature. Checkpoints and cloud composition
-// reuse the same boundaries regardless of the cache's spatial resolution.
+// Anchor the first interval to a metre, then double its width. Moving the
+// distant end of the weather shell through a tangent must not slide nearby
+// quadrature points through the lighting field. Air checkpoints still split
+// the unbounded final interval.
+public float fogGridSpacing(float worldToKilometers)
+{
+  return worldToKilometers > 0.0f ? 0.001f / worldToKilometers : 1.0f;
+}
+
 struct FogTransportGrid
 {
   uint sampleCount;
   float2 range;
   float baseSpacing;
-  float logStep;
 
   __init(float2 interval, float worldToKilometers, bool litFog)
   {
     range = interval;
     sampleCount = litFog ? 12u : 1u;
-    baseSpacing = worldToKilometers > 0.0f ? 0.0005f / worldToKilometers : 0.5f;
-    logStep = log2(1.0f + (range.y - range.x) / baseSpacing) / float(sampleCount);
+    baseSpacing = fogGridSpacing(worldToKilometers);
   }
 
   float boundary(uint cell)
   {
-    return cell >= sampleCount ? range.y : range.x + baseSpacing * (exp2(float(cell) * logStep) - 1.0f);
+    if (cell >= sampleCount) return range.y;
+    return min(range.y, range.x + baseSpacing * float((1u << cell) - 1u));
   }
 
   uint cellAt(float t)
   {
-    uint cell = min(uint(log2(1.0f + max(0.0f, t - range.x) / baseSpacing) / max(logStep, 1e-8f)), sampleCount - 1);
+    uint cell = min(uint(log2(1.0f + max(0.0f, t - range.x) / baseSpacing)), sampleCount - 1);
     if (cell > 0 && boundary(cell) > t)
     {
       cell--;
@@ -338,7 +324,7 @@ public struct FogScatterEstimate
   float3 normalizedScattering;
   public uint lightIndex;
   uint2 refinedShadowCells;
-  // Integrals of visible scattering and distance times visible scattering in the cache slab.
+  // RGB zeroth and first moments over all participating fog, including the far field.
   public float3 localMass;
   float3 localFirstMoment;
 
@@ -423,8 +409,6 @@ struct HazeRayGrid
   AirOpticalDepthRay airOpticalDepth;
   float airEnd;
   float3 fogAmbient;
-  float2 localFogBounds;
-  float3 exteriorFog;
   float2 cloudShadowRange[2];
   uint fogLightMask;
 };
@@ -633,57 +617,31 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       if (scatteringFog)
       {
         incoming += fogMedium.scattering * integral * grid.fogAmbient;
-        if (litFog && (!CollectFogLighting || IntegrateFogSources || CollectIndirectMoments || any(grid.exteriorFog > 0.0f)))
+        if (litFog)
         {
-          const float near = max(previous, grid.localFogBounds.x);
-          const float far = min(next, grid.localFogBounds.y);
-          float3 incidentIntegral = integral * grid.exteriorFog;
-          if (far > near)
+          // The feature grids bound spatial detail, never the physical source.
+          // Both the sampled and analytic terms use the full visible interval.
+          const float3 scatter = prefixTransmission * result.transmittance * fogMedium.scattering;
+          if (!cameraDirect)
+            fogEstimate.add(float2(previous, next), extinction, scatter, integral, proposalScale);
+          if (CollectIndirectMoments || IntegrateFogSources)
           {
-            const float span = far - near;
-            const float3 transmission = span == length ? stepTransmittance : volumeTransmittance(extinction, span);
-            const float3 inside = span == length ? integral : volumeSourceIntegral(extinction, span, transmission);
-            const float3 entry = near == previous ? float3(1) : volumeTransmittance(extinction, near - previous);
-            const float3 kernel = entry * inside;
-            if (!CollectFogLighting)
-            {
-              // This path samples only the published indirect source.
-              fogEstimate.add(float2(near, far), extinction,
-                prefixTransmission * (result.transmittance * entry) * fogMedium.scattering, inside, proposalScale);
-            }
-            const float3 visibleWeight = prefixTransmission * result.transmittance * fogMedium.scattering * kernel;
-            const float3 centroid = volumeSourceCentroid(extinction * span, transmission);
+            const float3 visibleWeight = scatter * integral;
+            const float3 centroid = saturate(volumeSourceCentroid(extinction * length, stepTransmittance));
             if (CollectIndirectMoments)
-            {
-              fogEstimate.addLocalMass(visibleWeight, near + span * saturate(centroid));
-            }
+              fogEstimate.addLocalMass(visibleWeight, previous + length * centroid);
             if (IntegrateFogSources)
             {
               const float mass = calcBt709Luminance(visibleWeight);
               if (mass > 0.0f)
               {
                 const float fraction = saturate(calcBt709Luminance(visibleWeight * centroid) / mass);
-                const float3 position = origin + direction * clamp(near + fraction * span, near, far);
-                float remaining;
-                const float3 incident = fogRadiance.incident(args, position, direction, ray.volumeHint, remaining);
-                // The atlas already includes the cascade weights. Fill its uncovered share with sky.
-                const float3 skyKernel = max(0.0f, integral - (1.0f - remaining) * kernel);
-                incidentIntegral = kernel * incident + skyKernel * grid.exteriorFog;
+                const float3 position = from + direction * (fraction * length);
+                const float3 incident = fogRadiance.incident(args, position, direction, ray.volumeHint);
+                incoming += fogMedium.scattering * integral * incident;
               }
             }
-            else if (CollectFogLighting)
-            {
-              // The sampled source supplies the cascade fade inside the slab.
-              incidentIntegral = max(0.0f, integral - kernel) * grid.exteriorFog;
-            }
           }
-          if (CollectFogLighting || IntegrateFogSources) incoming += fogMedium.scattering * incidentIntegral;
-        }
-        if (litFog && CollectFogLighting && !cameraDirect)
-        {
-          // Direct light can illuminate the entire fog cell, including outside the learned cascade.
-          fogEstimate.add(float2(previous, next), extinction,
-            prefixTransmission * result.transmittance * fogMedium.scattering, integral, proposalScale);
         }
       }
       if (airActive && length > 0)
@@ -815,8 +773,7 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
   HazeRayGrid grid;
   AirCloudShadowQuadrature cloudShadow;
 
-  public __init(FogRadiance fogRadiance, VolumeArgs args, AtmosphereRay ray, float endpoint, AirTables airTables,
-    float3 exteriorFog = float3(0))
+  public __init(FogRadiance fogRadiance, VolumeArgs args, AtmosphereRay ray, float endpoint, AirTables airTables)
   {
     this.fogRadiance = fogRadiance;
     cloudShadow = {};
@@ -836,27 +793,18 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
       grid.cloudShadowRange[light] = grid.airEnd > ray.airInterval.x && any(source.irradiance > 0)
         ? Visibility.cloudShadowRange(ray.origin, ray.direction, source.directionToLight, ray.airInterval.y) : float2(0);
     }
-    grid.localFogBounds = litFog && ray.fogInterval.y > ray.fogInterval.x
-      && (!CollectFogLighting || IntegrateFogSources || CollectIndirectMoments || any(exteriorFog > 0.0f))
-      ? fogRadiance.support(args, ray.origin, ray.direction) : float2(0);
     grid.fogAmbient = CollectFogLighting ? args.ambientRadiance : fogRadiance.ambient(args);
     if (!litFog)
     {
       // The sky is the upper hemisphere of the isotropic incident radiance.
       grid.fogAmbient += 0.5f * airTables.diffuseBoundary;
     }
-    grid.exteriorFog = exteriorFog;
     grid.airOpticalDepth = {};
     if (grid.airEnd > ray.airInterval.x)
     {
       grid.airOpticalDepth = createAirOpticalDepthRay(args.air, airTables, ray.origin, ray.direction,
         float2(ray.airInterval.x, grid.airEnd));
     }
-  }
-
-  public bool inLocalFog(float distance)
-  {
-    return distance >= grid.localFogBounds.x && distance < grid.localFogBounds.y;
   }
 
   [mutating] public AtmosphereSegment collect<let CollectFogGuide : bool>(

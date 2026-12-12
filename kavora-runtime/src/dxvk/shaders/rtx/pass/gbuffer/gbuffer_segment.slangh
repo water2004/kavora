@@ -68,11 +68,11 @@ float resolveGBufferSegment<State : IBasePayloadState, MaterialContext : IVertex
 }
 
 [ForceInline]
-void accumulateGBufferSegment(__ref GBufferSegment segment, __ref vec3 radiance, __ref f16vec3 attenuation)
+vec3 accumulateGBufferSegment(__ref GBufferSegment segment, __ref vec3 radiance, vec3 attenuation)
 {
   // Emission traverses the incoming path before the segment attenuates it.
   radiance += segment.emission * attenuation;
-  attenuation *= segment.attenuation;
+  return attenuation * segment.attenuation;
 }
 
 [ForceInline]
