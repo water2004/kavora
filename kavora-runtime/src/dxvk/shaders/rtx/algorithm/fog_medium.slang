@@ -91,22 +91,27 @@ public float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise,
   }
   const float3 displacement = toWorld - fromWorld;
   const float3 horizontal = displacement - args.sceneUpDirection * dot(displacement, args.sceneUpDirection);
-  const uint steps = all(horizontal == 0) ? 1u
-    : uint(clamp(ceil(distance / (args.groundMistRegionSize * 0.125f)), 1.0f, float(clamp(sampleBudget, 1u, 16u))));
+  // Partition normalized optical mass into full strata and a fractional last
+  // stratum. At an integer crossing the new sample enters with zero weight,
+  // leaving all existing nodes in place. Horizontal noise is constant vertically.
+  const float strata = all(horizontal == 0) ? 1.0f
+    : clamp(distance / (args.groundMistRegionSize * 0.125f), 1.0f, float(clamp(sampleBudget, 1u, 16u)));
+  const uint steps = uint(ceil(strata));
   float sum = 0;
   for (uint i = 0; i < steps; i++)
   {
+    const float width = min(1.0f, strata - float(i));
     const float t = heightFogSegmentSample(fromHeight, toHeight,
-      args.groundMistBaseHeight, args.groundMistFalloff, (float(i) + 0.5f) / float(steps));
+      args.groundMistBaseHeight, args.groundMistFalloff, (float(i) + 0.5f * width) / strata);
     float3 p = lerp(fromWorld, toWorld, t) / args.groundMistRegionSize;
     p -= args.sceneUpDirection * dot(p, args.sceneUpDirection);
     const float4 phase = args.groundMistNoisePhase;
     float broad = sampleLinearValueNoise(noise, p + float3(phase.x, 0, phase.y) + float3(11.3f, 7.1f, 23.9f)).x * 0.5f + 0.5f;
     float detail = sampleLinearValueNoise(noise, p * kGroundMistDetailFrequency + float3(phase.z, 0, phase.w) + 31.7f).y * 0.5f + 0.5f;
     float patch = smoothstep(0.3f, 0.65f, broad * 0.7f + detail * 0.3f);
-    sum += patch;
+    sum += width * patch;
   }
-  return density * (sum / float(steps));
+  return density * (sum / strata);
 }
 
 public FogMedium fogSegmentMedium(VolumeArgs args, Sampler3D<float4> noise, float3 fromWorld, float3 toWorld,
