@@ -272,7 +272,7 @@ struct RaytraceArgs {
   vec3 clearColorNormal;
   float clearColorDepth;
 
-  float2 upscaleFactor;   // Displayed(upscaled) / RT resolution
+  float2 upscaleFactor;   // RT resolution / displayed (upscaled) resolution
   uint32_t clearColorPicking;
 
   uint enableDLSSRR;
