@@ -92,6 +92,8 @@ namespace dxvk {
 
 
   private:
+    Rc<DxvkBuffer> m_opticalDemand;
+
     static DxvkRaytracingPipelineShaders getPipelineShaders(const bool ommEnabled);
   };
 }

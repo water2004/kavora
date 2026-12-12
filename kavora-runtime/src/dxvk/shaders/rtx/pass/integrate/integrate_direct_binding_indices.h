@@ -93,6 +93,7 @@
 #define INTEGRATE_DIRECT_BINDING_TILE_ACTIVE_COUNTS                               110
 #define INTEGRATE_DIRECT_BINDING_SECONDARY_LINEAR_VIEW_Z                          111
 #define INTEGRATE_DIRECT_BINDING_OPTICAL_EMISSIVE_DIFFUSE                         112
+#define INTEGRATE_DIRECT_BINDING_OPTICAL_DEMAND                                   113
 
 // Aliased Inputs/Outputs
 

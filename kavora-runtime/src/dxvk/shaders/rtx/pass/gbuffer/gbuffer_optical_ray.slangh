@@ -44,7 +44,7 @@ bool supportsVirtualOpticalSurface(Surface surface, SurfaceInteraction hit,
     const OpaqueSurfaceMaterial source = opaqueSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex]);
     const OpaqueSurfaceMaterialInteraction bsdf = opaqueSurfaceMaterialInteractionCreate(material);
     return bsdf.opacity >= 1.0f && all(bsdf.anisotropicRoughness < kMaxDiracReflectionRoughness) &&
-      (cb.pomMode == DisplacementMode::Off || !source.hasValidDisplacement()) &&
+      !polymorphicSurfaceMaterialInteractionHasHeightTexture(material) &&
       (source.normalTextureIndex == BINDING_INDEX_INVALID || atlas);
   }
   return true;
@@ -81,7 +81,7 @@ void storeGBufferOpticalSeeds(uvec2 pixel, uvec2 slot, uint packedFlags, bool vi
   if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !cb.offlineReferenceAccumulation &&
       hasReflection && hasTransmission && hasGBufferSlot(slot))
   {
-    OpticalDirectMaterialData[slot] = OpticalDirectMaterial.initial(independent);
+    OpticalDirectMaterialData[slot] = uint4(0);
   }
   if (hasReflection) {
     if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && (hasTransmission || independent)) {

@@ -657,10 +657,14 @@ void geometryPSRResolverVertex(
           }
         }
         const float3 position = surfaceInteraction.position;
+        // NRC has a scalar roughness and no film, tangent, relief or transmission
+        // input. Keep sharp or specular-dominant receivers on the sampled path.
+        const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(material);
         const bool cacheable = cb.nrcArgs.opticalQueryLimit != 0 && geometryPSRResolverState.independentOptics &&
-          !geometryPSRResolverState.pomOpaqueSurfaceEncountered &&
-          !any(material.emissiveRadiance > 0.0f) && !polymorphicSurfaceMaterialInteractionHasSubsurface(material) &&
-          opaqueSurfaceMaterialInteractionCreate(material).isotropicRoughness > kMaxDiracReflectionRoughness &&
+          !geometryPSRResolverState.pomOpaqueSurfaceEncountered && !any(material.emissiveRadiance > 0.0f) &&
+          !polymorphicSurfaceMaterialInteractionHasSubsurface(material) && opaque.opacity == 1.0f &&
+          opaque.thinFilmThickness == 0.0f && all(opaque.anisotropicRoughness >= 0.04f) &&
+          calcBt709Luminance(opaque.albedo) > calcBt709Luminance(opaque.baseReflectivity) &&
           (cb.nrcArgs.wrapPositionsToSceneBounds ||
            (all(position >= cb.nrcArgs.sceneBoundsMin) && all(position < cb.nrcArgs.sceneBoundsMax)));
         direct.setReceiver(geometryPSRResolverState.isTransmissionPSR, surfaceInteraction.shadowTerminatorOffset, cacheable);

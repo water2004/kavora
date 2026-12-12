@@ -310,6 +310,7 @@ namespace dxvk {
     static constexpr uint32_t kOpticalWarmupFrames = 8;
     uint32_t               m_opticalQueryCapacity = 0;
     uint32_t               m_opticalTrainingFrames = 0;
+    uint32_t               m_opticalResetFrame = 0;
     VkDeviceSize           m_nrcVideoMemoryUsage = 0;
 
     float                  m_trainingLoss = 0.f;

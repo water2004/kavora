@@ -83,6 +83,48 @@ void deserializeInteractions(
   }
 }
 
+// Only two finite endpoints can exceed the original one-query camera budget.
+// Space the extra records across the entire preceding demand. A larger current
+// demand is counted in full but cannot overrun the SDK allocation, even on a cut.
+bool admitOpticalPair()
+{
+  const uint current = cb.frameIdx & 1u;
+  const uint budget = cb.nrcArgs.opticalQueryLimit;
+  const uint previous = OpticalQueryDemand[current ^ 1u];
+  const uint count = WaveActiveCountBits(true);
+  const uint lane = WavePrefixCountBits(true);
+  uint base = 0;
+  if (WaveIsFirstLane())
+  {
+    InterlockedAdd(OpticalQueryDemand[current], count, base);
+  }
+  const uint rank = WaveReadLaneFirst(base) + lane;
+  if (previous <= budget)
+  {
+    return rank < budget;
+  }
+
+  // Rotate one systematic sample per stratum independently of the Fresnel draw.
+  // Each 32-bit overflow selects one rank. previous * step <= budget * (2^32-1)
+  // even for screens where adjacent integer ranks no longer fit a float.
+  const uint step = (0xffffffffu / previous) * budget;
+  const uint phase = rank * step + cb.frameIdx * 0x9e3779b9u;
+  return rank < previous && phase + step < phase;
+}
+
+uint appendOpticalQueries(uint mask)
+{
+  const uint records = countbits(mask);
+  const uint offset = WavePrefixSum(records);
+  const uint count = WaveActiveSum(records);
+  uint first = 0;
+  if (WaveIsFirstLane())
+  {
+    InterlockedAdd(SurfaceQueryCounters[uint(NrcCounter::Queries)], count, first);
+  }
+  return WaveReadLaneFirst(first) + offset;
+}
+
 void integrate_direct_pass(uvec2 threadIndex)
 {
   uvec2 compactedCoordinate;
@@ -114,29 +156,37 @@ void integrate_direct_pass(uvec2 threadIndex)
     pair.words = OpticalDirectMaterialData[compactedCoordinate];
   }
   // Before writing the sampled lobe, release the flag used by RTXDI.
-  const bool shadeBoth = pair.canShadeBoth(primaryGBufferMiss, secondaryGBufferMiss);
+  const bool shadeBoth = pair.canShadeBoth(primaryGBufferMiss, secondaryGBufferMiss, independent);
   if (independent || geometryFlags.pairedOpticalDirect != shadeBoth)
   {
     geometryFlags.pairedOpticalDirect = shadeBoth;
     geometryFlagsWriteToGBuffer(geometryFlags, ivec2(compactedCoordinate), SharedFlags);
   }
 
-  uint firstQuery = Nrc::kInvalidQueryBufferIndex;
-  if (shadeBoth && cb.nrcArgs.opticalQueryLimit != 0)
+  uint requested = 0;
+  uint cached = 0;
+  uint firstQuery = 0;
+  if (shadeBoth && independent && cb.nrcArgs.opticalQueryLimit != 0)
   {
-    OpticalDirectMaterialData[compactedCoordinate] = uint4(0);
-    if (independent && !primaryGBufferMiss && !secondaryGBufferMiss && pair.canQueryBoth())
+    requested = pair.queryMask();
+    if (requested != 0)
     {
-      firstQuery = reserveSurfaceNrcQueries(SurfaceQueryCounters, cb.nrcArgs.opticalQueryLimit, 2u);
+      bool admitted = true;
+      if (!primaryGBufferMiss && !secondaryGBufferMiss)
+      {
+        admitted = admitOpticalPair();
+      }
+      if (admitted)
+      {
+        cached = requested;
+        firstQuery = appendOpticalQueries(cached);
+      }
     }
   }
-  const bool cachedPair = firstQuery != Nrc::kInvalidQueryBufferIndex;
   uint2 trainingCoordinate;
-  const bool trainsAtReceiver = cachedPair && cb.allowNrcTraining &&
+  const bool trainsAtReceiver = cached != 0 && !missOfSelectedIntegrationSurface && cb.allowNrcTraining &&
     Nrc::calculateNrcTrainingPathForQueryPixel(pixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
       NrcTrainingQueryReservoir, cb.nrcArgs, trainingCoordinate);
-  const bool evaluateReceiverDirect = cachedPair && !cb.nrcArgs.nrcConstants.radianceCacheDirect;
-  const bool evaluateReceiverEmissive = evaluateReceiverDirect && cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
   uint2 queryModulation = uint2(0);
 
   if (primaryGBufferMiss || (!geometryFlags.primarySelectedIntegrationSurface && !shadeBoth))
@@ -195,12 +245,18 @@ void integrate_direct_pass(uvec2 threadIndex)
     deserializeInteractions(pixelCoordinate, compactedCoordinate, endpoint, companion ? pair.words : uint4(0),
       rayHit, surface, packedTbn, material);
 
-    if (cachedPair)
+    const bool cachedReceiver = opticalReceiverCached(cached, endpoint.primarySelectedIntegrationSurface);
+    const bool cachedFullRadiance = cachedReceiver && cb.nrcArgs.nrcConstants.radianceCacheDirect;
+    const bool evaluateReceiverEmissive = cachedReceiver && !cachedFullRadiance &&
+      cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
+    if (cachedReceiver)
     {
       const uint receiver = endpoint.primarySelectedIntegrationSurface ? 0u : 1u;
       const NrcRadianceParams query = surfaceNrcParameters(surface.position,
         opaqueSurfaceMaterialInteractionCreate(material), rayHit.viewDirection);
-      SurfaceQueryParameters[firstQuery + receiver] = query;
+      // Single-receiver requests have no hole before a reflected hit.
+      const uint offset = receiver == 1u && opticalReceiverCached(cached, true) ? 1u : 0u;
+      SurfaceQueryParameters[firstQuery + offset] = query;
       queryModulation[receiver] = NrcEncodeLogLuvHdr(
         cb.nrcArgs.nrcConstants.learnIrradiance ? query.albedo + query.specular : float3(1.0f));
     }
@@ -208,7 +264,7 @@ void integrate_direct_pass(uvec2 threadIndex)
     if (cb.nrcArgs.reuseOpticalLighting && shadeBoth && !endpoint.primarySelectedIntegrationSurface)
     {
       captureOpticalLightingDonor(compactedCoordinate, rayHit, surface, material, endpoint,
-        independent && !(cachedPair && cb.nrcArgs.nrcConstants.radianceCacheDirect));
+        independent && !cachedFullRadiance);
     }
 
     // Denoising uses the opacity-adjusted reflectivity after the last material read.
@@ -241,12 +297,14 @@ void integrate_direct_pass(uvec2 threadIndex)
     integrateDirectPath(rng, pixelCoordinate, compactedCoordinate, endpoint,
       shadeBoth ? 1.0f : selectionPdf, !independent && !companion && endpoint.primarySelectedIntegrationSurface,
       viewRay, rayHit, surface, packedTbn, material, companion, companionCoordinates,
-      !cachedPair || evaluateReceiverDirect || (!companion && trainsAtReceiver),
+      !cachedFullRadiance || (!companion && trainsAtReceiver),
       evaluateReceiverEmissive, !companion && trainsAtReceiver);
   }
 
-  if (cachedPair)
+  if (shadeBoth && cb.nrcArgs.opticalQueryLimit != 0)
   {
-    OpticalDirectMaterialData[compactedCoordinate] = uint4(firstQuery, queryModulation, kOpticalNrcPending);
+    // Also clear legacy and unadmitted material words before switching their role.
+    const uint flags = cached | (requested << kOpticalRequestShift) | (trainsAtReceiver ? kOpticalTraining : 0u);
+    OpticalDirectMaterialData[compactedCoordinate] = uint4(firstQuery, queryModulation, flags);
   }
 }

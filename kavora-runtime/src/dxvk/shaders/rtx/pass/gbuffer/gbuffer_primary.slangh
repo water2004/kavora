@@ -569,7 +569,7 @@ void geometryResolverVertex(
       if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !cb.offlineReferenceAccumulation &&
           hasGBufferSlot(geometryResolverState.compactedCoordinate))
       {
-        OpticalDirectMaterialData[geometryResolverState.compactedCoordinate] = OpticalDirectMaterial.initial(false);
+        OpticalDirectMaterialData[geometryResolverState.compactedCoordinate] = uint4(0);
       }
       geometryResolverState.performPSRR = true;
       Ray newRay = rayCreateDirection(

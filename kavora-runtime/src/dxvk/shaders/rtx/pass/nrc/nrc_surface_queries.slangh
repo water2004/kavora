@@ -4,9 +4,8 @@
 #include "nrc/Include/NrcHelpers.hlsli"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
 
-// Each participating lane reserves the same number of consecutive records. Partial
-// waves and an odd number of remaining records cannot leave holes in the SDK batch.
-uint reserveSurfaceNrcQueries(RWStructuredBuffer<uint> counters, uint capacity, uint recordsPerLane)
+// Late volume queries may consume only the remaining SDK capacity.
+uint reserveSurfaceNrcQuery(RWStructuredBuffer<uint> counters, uint capacity)
 {
   const uint lane = WavePrefixCountBits(true);
   const uint requested = WaveActiveCountBits(true);
@@ -15,17 +14,13 @@ uint reserveSurfaceNrcQueries(RWStructuredBuffer<uint> counters, uint capacity, 
   if (WaveIsFirstLane())
   {
     const uint counter = uint(NrcCounter::Queries);
-    base = counters[counter];
+    InterlockedAdd(counters[counter], 0u, base);
     [loop]
     while (base < capacity)
     {
-      claimed = min(requested, (capacity - base) / recordsPerLane);
-      if (claimed == 0)
-      {
-        break;
-      }
+      claimed = min(requested, capacity - base);
       uint observed;
-      InterlockedCompareExchange(counters[counter], base, base + claimed * recordsPerLane, observed);
+      InterlockedCompareExchange(counters[counter], base, base + claimed, observed);
       if (base == observed)
       {
         break;
@@ -36,7 +31,7 @@ uint reserveSurfaceNrcQueries(RWStructuredBuffer<uint> counters, uint capacity, 
   }
   base = WaveReadLaneFirst(base);
   claimed = WaveReadLaneFirst(claimed);
-  return lane < claimed ? base + lane * recordsPerLane : Nrc::kInvalidQueryBufferIndex;
+  return lane < claimed ? base + lane : Nrc::kInvalidQueryBufferIndex;
 }
 
 struct SurfaceNrcQueries
@@ -53,7 +48,7 @@ struct SurfaceNrcQueries
     uint outputCapacity;
     uint outputStride;
     outputRadiance.GetDimensions(outputCapacity, outputStride);
-    const uint index = reserveSurfaceNrcQueries(counters, min(inputCapacity, outputCapacity), 1u);
+    const uint index = reserveSurfaceNrcQuery(counters, min(inputCapacity, outputCapacity));
     if (index != Nrc::kInvalidQueryBufferIndex)
     {
       parameters[index] = value;

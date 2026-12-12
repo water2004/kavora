@@ -394,21 +394,33 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
   if (cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect)
   {
     const uint4 pair = OpticalReceiverData[compactedCoordinate];
-    if (pair.w == kOpticalNrcPending)
+    if ((pair.w & kOpticalReceivers) != 0)
     {
-      const float3 transmission = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
-      const float3 reflection = unpackSceneAttenuation(SecondaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
-      const float3 transmitted = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[pair.x]);
-      const float3 reflected = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[pair.x + 1u]);
-      const float3 radiance = transmission * NrcDecodeLogLuvHdr(pair.y) * NrcSanitizeNansInfs(transmitted) +
-        reflection * NrcDecodeLogLuvHdr(pair.z) * NrcSanitizeNansInfs(reflected);
-      const uint resolved = cb.nrcArgs.nrcConstants.radianceCacheDirect ? kOpticalNrcResolved : kOpticalNrcResolvedIndirect;
-      OpticalReceiverData[compactedCoordinate] = uint4(asuint(radiance), resolved);
+      uint index = pair.x;
+      float3 radiance = 0.0f;
+      if (opticalReceiverCached(pair.w, true))
+      {
+        const float3 transmission = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
+        const float3 value = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[index++]);
+        radiance += transmission * NrcDecodeLogLuvHdr(pair.y) * NrcSanitizeNansInfs(value);
+      }
+      if (opticalReceiverCached(pair.w, false))
+      {
+        const float3 reflection = unpackSceneAttenuation(SecondaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
+        const float3 value = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[index]);
+        radiance += reflection * NrcDecodeLogLuvHdr(pair.z) * NrcSanitizeNansInfs(value);
+      }
+      const uint flags = pair.w | kOpticalResolved |
+        (cb.nrcArgs.nrcConstants.radianceCacheDirect ? kOpticalFullRadiance : 0u);
+      OpticalReceiverData[compactedCoordinate] = uint4(asuint(radiance), flags);
       if (cb.debugView == DEBUG_VIEW_NRC_RESOLVED_RADIANCE)
       {
         storeInDebugView(pixelCoordinate, radiance);
       }
-      return;
+      if (opticalReceiverCached(pair.w, geometryFlags.primarySelectedIntegrationSurface))
+      {
+        return;
+      }
     }
   }
 

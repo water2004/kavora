@@ -1,6 +1,18 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
 
-static const uint kOpticalNrcPending = 1u;
-static const uint kOpticalNrcResolved = 2u;
-static const uint kOpticalNrcResolvedIndirect = 3u;
+// The low two bits identify queried receivers throughout direct integration,
+// camera continuation, NRC resolve and composition. The high bits retain the
+// request and training provenance in the existing capture (no extra image).
+static const uint kOpticalTransmission = 1u;
+static const uint kOpticalReflection = 2u;
+static const uint kOpticalReceivers = kOpticalTransmission | kOpticalReflection;
+static const uint kOpticalResolved = 4u;
+static const uint kOpticalFullRadiance = 8u;
+static const uint kOpticalTraining = 16u;
+static const uint kOpticalRequestShift = 5u;
+
+bool opticalReceiverCached(uint mask, bool primary)
+{
+  return (mask & (primary ? kOpticalTransmission : kOpticalReflection)) != 0;
+}

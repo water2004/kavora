@@ -126,13 +126,13 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
 
   // Indirect optical queries get emissive NEE in the direct pass. A full-radiance
   // query only needs this explicit sample when the receiver supplies a training path.
-  const bool cachedPair = cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect &&
-    OpticalReceiverData[compactedCoordinate].w == kOpticalNrcPending;
+  const bool cachedPrimary = cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect &&
+    opticalReceiverCached(OpticalReceiverData[compactedCoordinate].w, true);
   uint2 nrcTrainingPixelCoordinate;
   const bool hasNrcTrainingPath = cb.enableNrc && cb.allowNrcTraining &&
     Nrc::calculateNrcTrainingPathForQueryPixel(pixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
       NrcTrainingQueryReservoir, cb.nrcArgs, nrcTrainingPixelCoordinate);
-  if (cachedPair && (!cb.nrcArgs.nrcConstants.radianceCacheDirect || !hasNrcTrainingPath))
+  if (cachedPrimary && (!cb.nrcArgs.nrcConstants.radianceCacheDirect || !hasNrcTrainingPath))
   {
     PrimaryIndirectDiffuseLobeRadianceHitDistance[compactedCoordinate] = indirectDiffuseOutput;
     PrimaryIndirectSpecularLobeRadianceHitDistance[compactedCoordinate] = indirectSpecularOutput;
@@ -174,9 +174,9 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
       SharedSurfaceIndex[compactedCoordinate], asfloat(SharedTextureCoord[compactedCoordinate]),
       hasNrcTrainingPath, diffuseLight, specularLight);
 
-    // On paired paths this contribution belongs to the selected indirect estimate.
-    const float cameraWeight = geometryFlags.pairedOpticalDirect
-      ? rcp(SharedIntegrationSurfacePdf[compactedCoordinate]) : 1.0f;
+    // This pass only visits the selected primary. Undo its selection for the
+    // camera even when paired direct lighting is unavailable. Training is local.
+    const float cameraWeight = rcp(SharedIntegrationSurfacePdf[compactedCoordinate]);
     indirectDiffuseOutput.xyz += diffuseLight * cameraWeight;
     indirectSpecularOutput.xyz += specularLight * cameraWeight;
 

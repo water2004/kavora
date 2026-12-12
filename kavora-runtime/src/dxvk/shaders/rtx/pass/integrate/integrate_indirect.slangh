@@ -165,10 +165,10 @@ void integrate_indirect_pass(uvec2 threadIndex)
 
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
 
-  // The paired queries replace the camera continuation. Training still starts
-  // from the receiver selected by the existing NRC training lattice.
+  // A cached companion never cancels the selected real continuation.
+  // Training still starts at the receiver on the original sampling lattice.
   if (!isCacheUpdate && cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect &&
-      OpticalReceiverData[compactedCoordinate].w == kOpticalNrcPending)
+      opticalReceiverCached(OpticalReceiverData[compactedCoordinate].w, geometryFlags.primarySelectedIntegrationSurface))
   {
     IndirectRadianceHitDistance[compactedCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
     return;

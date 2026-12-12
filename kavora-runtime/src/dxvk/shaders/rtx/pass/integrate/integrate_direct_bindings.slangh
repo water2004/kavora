@@ -60,6 +60,8 @@ layout(binding = INTEGRATE_DIRECT_BINDING_NRC_QUERY_PARAMS)
 RWStructuredBuffer<NrcRadianceParams> SurfaceQueryParameters;
 layout(binding = INTEGRATE_DIRECT_BINDING_NRC_COUNTERS)
 RWStructuredBuffer<uint> SurfaceQueryCounters;
+layout(binding = INTEGRATE_DIRECT_BINDING_OPTICAL_DEMAND)
+RWStructuredBuffer<uint> OpticalQueryDemand;
 layout(binding = INTEGRATE_DIRECT_BINDING_NRC_TRAINING_QUERY_RESERVOIR)
 Texture2D<uint> NrcTrainingQueryReservoir;
 

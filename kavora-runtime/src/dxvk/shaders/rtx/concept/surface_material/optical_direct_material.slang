@@ -38,30 +38,32 @@ public struct OpticalDirectMaterial
   static const uint materialDataMask = 0x0300ffffu;
   static const uint playerMaskShift = 20;
   static const uint companionPom = 1u << 28;
-  static const uint independent = 1u << 29;
+  static const uint cacheReflection = 1u << 29;
   static const uint reflected = 1u << 30;
   static const uint transmitted = 1u << 31;
   // The subsurface measurement is non-negative, leaving its half-float sign bit free.
-  static const uint uncacheableReceiver = 1u << 15;
+  static const uint cacheTransmission = 1u << 15;
 
-  public static uint4 initial(bool detached)
-  {
-    return uint4(detached ? independent : 0u, 0u, 0u, 0u);
-  }
-
-  public bool canShadeBoth(bool primaryMiss, bool secondaryMiss)
+  public bool canShadeBoth(bool primaryMiss, bool secondaryMiss, bool independent)
   {
     const uint present = (primaryMiss ? 0u : transmitted) | (secondaryMiss ? 0u : reflected);
     return present != 0u && (words.x & present) == present &&
-      (present == (reflected | transmitted) || (words.x & independent) != 0);
+      (independent || present == (reflected | transmitted));
   }
 
-  public bool canQueryBoth() { return (words.y & uncacheableReceiver) == 0; }
+  public uint queryMask()
+  {
+    return ((words.y & cacheTransmission) != 0 ? 1u : 0u) | ((words.x & cacheReflection) != 0 ? 2u : 0u);
+  }
 
   [mutating] public void setReceiver(bool transmission, float shadowOffset, bool cacheable)
   {
     words.x |= transmission ? transmitted : reflected;
-    words.y |= cacheable ? 0u : uncacheableReceiver;
+    if (cacheable)
+    {
+      words.x |= transmission ? 0u : cacheReflection;
+      words.y |= transmission ? cacheTransmission : 0u;
+    }
     if (!transmission)
     {
       words.y = (words.y & 0xffffu) | (f32tof16(shadowOffset) << 16);
@@ -71,7 +73,7 @@ public struct OpticalDirectMaterial
   [mutating] public void setOther(uint opaqueData, PolymorphicSurfaceMaterialInteraction material, uint8_t objectMask, bool usesPom)
   {
     // The ordinary opaque layout uses bits 16..23 for emission. PSR has already integrated emission.
-    words.x = (words.x & (independent | reflected | transmitted)) | (opaqueData & materialDataMask) | (uint(material.bdata1) << 16) |
+    words.x = (words.x & (cacheReflection | reflected | transmitted)) | (opaqueData & materialDataMask) | (uint(material.bdata1) << 16) |
       (uint(objectMask & OBJECT_MASK_ALL_PLAYER_MODEL) << playerMaskShift) | (usesPom ? companionPom : 0u);
     words.y = (words.y & 0xffff8000u) | (f32tof16(material.fdata5) & 0x7fffu);
     words.zw = uint2(material.i32data0, material.i32data1);

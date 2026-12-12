@@ -437,12 +437,12 @@ namespace dxvk {
     NrcArgs& nrcArgs = constants.nrcArgs;
     m_nrcCtx->populateShaderConstants(nrcArgs.nrcConstants);
 
-    // One admitted pair replaces a camera query path and consumes at most one extra SDK record.
+    // A finite pair costs at most one additional SDK record. A single hit opposite sky replaces a camera path.
     if (constants.enableIndependentReflections && constants.enableDLSSRR &&
         nrcArgs.nrcConstants.enableTerminationHeuristic &&
         m_opticalTrainingFrames >= kOpticalWarmupFrames && NrcOptions::resolveAddNrcQueriedRadiance() &&
         !NrcOptions::enableDebugResolveMode() && !NrcOptions::enableNrcResolver()) {
-      nrcArgs.opticalQueryLimit = 2 * m_opticalQueryCapacity;
+      nrcArgs.opticalQueryLimit = m_opticalQueryCapacity;
     }
     nrcArgs.updatePathMaxBounces = calculateTrainingMaxPathBounces();
 
@@ -842,6 +842,7 @@ namespace dxvk {
     if (hasCacheBeenReset) {
       m_resetHistory = hasCacheBeenReset;
       m_opticalTrainingFrames = 0;
+      m_opticalResetFrame = m_nrcCtx->device()->getCurrentFrameId();
     }
 
     if (NrcOptions::clearBuffersOnFrameStart()) {
@@ -1362,8 +1363,9 @@ namespace dxvk {
 
       // NrcCtx::queryAndTrain() generated training records, so query them now
       copyNumberOfTrainingRecords(ctx);
-      // Delay first-hit inference while a newly initialized cache has little scene coverage.
+      // Training counts are delayed. Ignore the previous network's in-flight readbacks.
       if (m_opticalQueryCapacity != 0 && m_opticalTrainingFrames < kOpticalWarmupFrames &&
+          m_nrcCtx->device()->getCurrentFrameId() - m_opticalResetFrame >= kMaxFramesInFlight &&
           frame.get<&RaytracingFrame::m_raytraceArgs>().allowNrcTraining && getNumberOfTrainingRecords() != 0) {
         ++m_opticalTrainingFrames;
       }

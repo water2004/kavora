@@ -296,30 +296,33 @@ void loadInputRadiance(
   // Shared radiance (emissive + pre-attenuated layers) is addressed by pixel in every mode.
   sharedRadiance = vec3(SharedRadianceRG[pixelCoordinate].xy, SharedRadianceB[pixelCoordinate]);
 
+  uint replaced = 0;
   if (pixelIsActive && cb.resolveOpticalNrc && geometryFlags.pairedOpticalDirect)
   {
     const uint4 receiverRadiance = OpticalReceiverData[compactedCoordinate];
-    if (receiverRadiance.w == kOpticalNrcResolved || receiverRadiance.w == kOpticalNrcResolvedIndirect)
+    if ((receiverRadiance.w & kOpticalResolved) != 0)
     {
       const float samplingRate = cb.sparseRenderingArgs.mode == SparseRenderingMode::Off
         ? 1.0f : cb.sparseRenderingArgs.pixelSamplingRate;
       sharedRadiance += asfloat(receiverRadiance.xyz) / samplingRate;
-      if (receiverRadiance.w == kOpticalNrcResolved)
+      if ((receiverRadiance.w & kOpticalFullRadiance) != 0)
       {
-        remodulatedTotalPrimaryRadiance = vec3(0);
-        remodulatedTotalSecondaryRadiance = vec3(0);
-        return;
+        replaced = receiverRadiance.w & kOpticalReceivers;
       }
     }
   }
 
   // Inactive pixels take default flags with no secondary surface, so this returns zero there.
-  remodulatedTotalSecondaryRadiance = loadSecondaryRadiance(
-    compactedCoordinate, geometryFlags,
-    secondaryAlbedo, secondarySpecularAlbedo, secondaryAttenuation);
+  remodulatedTotalSecondaryRadiance = vec3(0);
+  if (!opticalReceiverCached(replaced, false))
+  {
+    remodulatedTotalSecondaryRadiance = loadSecondaryRadiance(
+      compactedCoordinate, geometryFlags,
+      secondaryAlbedo, secondarySpecularAlbedo, secondaryAttenuation);
+  }
 
   remodulatedTotalPrimaryRadiance = vec3(0);
-  if (pixelIsActive)
+  if (pixelIsActive && !opticalReceiverCached(replaced, true))
   {
     remodulatedTotalPrimaryRadiance = loadPrimaryRadiance(
       compactedCoordinate, geometryFlags,

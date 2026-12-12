@@ -56,6 +56,9 @@ namespace dxvk {
       file << std::setprecision(std::numeric_limits<float>::max_digits10);
       const auto& camera = args.camera;
       file << "{\"nativeFrame\":" << frame << ",\"shaderFrameIdx\":" << args.frameIdx
+           << ",\"independentReflections\":" << args.enableIndependentReflections
+           << ",\"reuseOpticalLighting\":" << args.nrcArgs.reuseOpticalLighting
+           << ",\"opticalQueryBudget\":" << args.nrcArgs.opticalQueryLimit
            << ",\"waterOpticsMode\":" << args.waterOpticsMode << ",\"isZUp\":" << args.isZUp
            << ",\"pixelSamplingRate\":" << args.sparseRenderingArgs.pixelSamplingRate
            << ",\"compactedStorageSquaresPerRow\":" << args.sparseRenderingArgs.compactedStorageSquaresPerRow
