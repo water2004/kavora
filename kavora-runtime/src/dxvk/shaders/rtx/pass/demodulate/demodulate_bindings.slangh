@@ -69,6 +69,11 @@ Texture2D<uint16_t> ActiveLocalPixelCoords;
 layout(binding = DEMODULATE_BINDING_TILE_ACTIVE_COUNTS_INPUT)
 Texture2D<uint2> TileActiveCounts;
 
+layout(binding = DEMODULATE_BINDING_COMPACTED_PIXEL_INDICES)
+Texture2D<uint16_t> CompactedPixelIndices;
+layout(rgba32ui, binding = DEMODULATE_BINDING_OPTICAL_LIGHT_CURRENT)
+RWTexture2D<uint4> OpticalLightCurrent;
+
 // Input/Outputs
 
 layout(rgba16f, binding = DEMODULATE_BINDING_PRIMARY_DIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT)

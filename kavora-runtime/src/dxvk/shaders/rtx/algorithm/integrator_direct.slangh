@@ -73,6 +73,10 @@ bool supportsOpticalLightReuse(GeometryFlags flags, PolymorphicSurfaceMaterialIn
     all(opaque.baseReflectivity <= 0.1f) && any(opaque.albedo > 0.0f);
 }
 
+#include "rtx/algorithm/optical_light_history.slangh"
+
+#include "rtx/algorithm/optical_receiver_lighting.slangh"
+
 // Only immutable primary GBuffer fields are safe to read across lanes during direct integration.
 float projectOpticalLightingDonor(uint2 slot, MinimalRayInteraction hit, MinimalSurfaceInteraction surface,
   PolymorphicSurfaceMaterialInteraction material)
@@ -340,7 +344,7 @@ void evalNEEPrimary(
   // Accumulate Radiance
 
   const vec3 commonLightThroughput = lightSampleThroughput * vec3(visibility.attenuation);
-  incidentRadiance = commonLightThroughput * lightSample.radiance * terminator;
+  incidentRadiance = commonLightThroughput * lightSample.radiance;
   const vec3 diffuseLobeLightThroughput = vec3(diffuseLobeWeight) * commonLightThroughput;
   const vec3 specularLobeLightThroughput = vec3(specularLobeWeight) * commonLightThroughput;
   const vec3 diffuseTransmissionLobeLightThroughput = vec3(diffuseTransmissionLobeWeight) * commonLightThroughput;
@@ -589,7 +593,8 @@ void integrateDirectPath(
   uint32_t primaryPackedGeometryTBN,
   PolymorphicSurfaceMaterialInteraction primaryPolymorphicSurfaceMaterialInteraction,
   bool companion, OpticalDirectCoordinates companionCoordinates, bool evaluateLighting,
-  bool evaluateReceiverEmissive, bool hasNrcTrainingPath)
+  bool evaluateReceiverEmissive, bool hasNrcTrainingPath,
+  OpticalLightReuse reuse, inout uint lightingEvents)
 {
 
   // Note: Throughput starts off by dividing by the PDF for the integration surface from the g-buffer pass.
@@ -611,9 +616,30 @@ void integrateDirectPath(
   const bool donor = publishSample && evaluateLighting &&
     supportsOpticalLightReuse(geometryFlags, primaryPolymorphicSurfaceMaterialInteraction);
 
-  if (evaluateLighting && cb.enableDirectLighting && polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
+  const bool reuseDirect = reuse.matched && !geometryFlags.primarySelectedIntegrationSurface;
+  if (reuseDirect)
+  {
+    // Re-evaluate both lobes for the receiver direction. A zero estimate
+    // (including a fully occluded sample) is just as eligible as a lit one.
+    const float3 incident = rgb9e5ToColor(reuse.incident.x);
+    const float3 light = snorm2x16ToSphereDirection(reuse.incident.y);
+    const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction);
+    const SurfaceMaterialInteractionSplitWeight weight =
+      opaqueSurfaceMaterialInteractionCalcProjectedWeight(opaque, primaryMinimalRayInteraction, light);
+    const float terminator = cb.shadowTerminatorArgs.soften
+      ? softenShadowTerminator(primarySurfaceInteraction.geometryNormal, opaque.shadingNormal, light) : 1.0f;
+    diffuseLobeRadiance = incident * weight.diffuseReflectionWeight * terminator;
+    specularLobeRadiance = incident * weight.specularReflectionWeight;
+    lightingEvents |= kOpticalReusedDirect;
+  }
+  else if (evaluateLighting && cb.enableDirectLighting && polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
   {
     OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction = opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction);
+
+    if (geometryFlags.pairedOpticalDirect)
+    {
+      lightingEvents |= geometryFlags.primarySelectedIntegrationSurface ? kOpticalDirectT : kOpticalDirectR;
+    }
 
     // Select a light for NEE
 
@@ -677,8 +703,27 @@ void integrateDirectPath(
     }
   }
 
+  if (reuse.tag != 0u && geometryFlags.primarySelectedIntegrationSurface)
+  {
+    const bool transmitted = (reuse.tag & kOpticalLightTransmission) != 0u;
+    const uint direction = any(incidentDirection != 0.0f) ? sphereDirectionToSnorm2x16(incidentDirection) : 0u;
+    const uint tag = reuse.tag | (reuse.matched ? kOpticalLightMatched : 0u);
+    OpticalLightCurrent[pixelCoordinate >> 1] = transmitted
+      ? uint4(reuse.indirect, 0u, tag, 0u)
+      : uint4(colorToRGB9E5(incidentRadiance), direction, tag, 0u);
+    if (reuse.matched)
+    {
+      lightingEvents |= kOpticalReusedIndirect;
+    }
+  }
+
   if (publishSample)
   {
+    if (donor && cb.shadowTerminatorArgs.soften && any(incidentDirection != 0.0f))
+    {
+      incidentRadiance *= softenShadowTerminator(primarySurfaceInteraction.geometryNormal,
+        opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction).shadingNormal, incidentDirection);
+    }
     // Unused secondary slots serve as a current-frame incident-light cache. A fully
     // shadowed sample and a failed light selection both represent valid zero estimates.
     const float peak = max(max(incidentRadiance.x, incidentRadiance.y), incidentRadiance.z);

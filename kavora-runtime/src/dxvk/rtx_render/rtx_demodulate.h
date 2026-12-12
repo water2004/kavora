@@ -34,6 +34,7 @@ namespace dxvk {
     &RaytracingFrame::m_compositeOutputExtent, &RaytracingFrame::m_sharedFlags,
     &RaytracingFrame::m_primaryVirtualWorldShadingNormalPerceptualRoughness,
     &RaytracingFrame::m_primaryLinearViewZ, &RaytracingFrame::m_primaryAlbedo,
+    &RaytracingFrame::getCurrentOpticalLighting, &RaytracingFrame::m_sparseRenderingCompactedPixelIndices,
     &RaytracingFrame::m_secondaryVirtualWorldShadingNormalPerceptualRoughness,
     &RaytracingFrame::m_secondaryLinearViewZ, &RaytracingFrame::m_secondaryAlbedo,
     &RaytracingFrame::m_secondaryWorldShadingNormal, &RaytracingFrame::m_secondaryViewDirection,

@@ -296,6 +296,7 @@ namespace dxvk
       Resource m_sharedMaterialData0;
       Resource m_sharedMaterialData1;
       Resource m_opticalDirectMaterial;
+      Resource m_opticalLighting[2];
       Rc<DxvkBuffer> m_opticalDirectCoordinates;
       Resource m_sharedMediumState;
       AliasedResource m_sharedBiasCurrentColorMask;
@@ -460,6 +461,8 @@ namespace dxvk
 
       bool isReady() const { return m_primaryLinearViewZ.image != nullptr; }
       void onFrameEnd() { m_swapTextures = !m_swapTextures; }
+      const Resource& getCurrentOpticalLighting() const { return m_opticalLighting[m_swapTextures]; }
+      const Resource& getPreviousOpticalLighting() const { return m_opticalLighting[!m_swapTextures]; }
 
       const AliasedResource& getCurrentRtxdiIlluminance() const { return m_primaryRtxdiIlluminance[m_swapTextures]; }
       const AliasedResource& getPreviousRtxdiIlluminance() const { return m_primaryRtxdiIlluminance[!m_swapTextures]; }

@@ -1,0 +1,178 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors.
+// SPDX-License-Identifier: MIT
+#pragma once
+
+// Static geometry only. Draw indices can change when another chunk loads.
+// Keep the instance/surface fingerprint and the actual shading normal.
+uint opticalLightKey(uint draw, OpaqueSurfaceMaterialInteraction material, uint8_t mask, bool transmitted)
+{
+  const Surface object = surfaces[draw];
+  if (!object.isStatic || object.isParticle)
+  {
+    return 0u;
+  }
+  uint hash = object.hashPacked * 0x9e3779b1u ^ object.instanceTag * 0x85ebca77u;
+  // The draw may span different blocks, animated sprites and cutouts.
+  const uint3 color = uint3(round(material.albedo * 15.0f));
+  const uint roughness = uint(round(material.isotropicRoughness * 15.0f));
+  hash ^= (color.x | (color.y << 4) | (color.z << 8) | (roughness << 12)) * 0xc2b2ae35u;
+  const uint shadowMask = (uint(mask) & OBJECT_MASK_ALL_DYNAMIC) |
+    (cb.enableDirectTranslucentShadows ? OBJECT_MASK_TRANSLUCENT : 0u) |
+    (cb.enableDirectAlphaBlendShadows ? OBJECT_MASK_ALPHA_BLEND : 0u);
+  hash ^= shadowMask * 0x27d4eb2du;
+  hash ^= hash >> 16;
+  const uint2 oct = uint2(round((sphereDirectionToSignedOctahedral(material.shadingNormal) * 0.5f + 0.5f) * 255.0f));
+  return (oct.x << 16) | (oct.y << 24) | (((hash % 4095u) + 1u) << 4) |
+    (transmitted ? kOpticalLightTransmission : 0u);
+}
+
+bool projectPreviousReceiver(float3 position, out float2 pixel)
+{
+  const float3 delta = position - cameraGetPreviousWorldPosition(cb.camera);
+  const float4 clip = mul(cb.camera.prevWorldToProjectionJittered, float4(delta, 0.0f));
+  pixel = 0;
+  if (!(clip.w > 0.0f) || any(abs(clip.xy) >= clip.w))
+  {
+    return false;
+  }
+  pixel = cameraNDCToScreenUV(cb.camera, clip.xy / clip.w) * float2(cb.camera.resolution);
+  return all(pixel >= 0.0f) && all(pixel < cb.camera.resolution);
+}
+
+// Invert the previous frame's *traced* transmitted hit field near the
+// reprojection of the interface. A step is only a proposal. The receiver
+// must still pass the same 3D, material and orientation tests as a reflection.
+float2 previousTransmissionPixel(float2 anchor, float3 target, float radius)
+{
+  float2 point = anchor;
+  [loop]
+  for (uint iteration = 0; iteration < 2; ++iteration)
+  {
+    const int2 p = int2(point);
+    if (any(p < 0) || any(p + 1 >= int2(cb.camera.resolution)))
+    {
+      break;
+    }
+    const float3 center = OpticalPositionPrevious[p].xyz;
+    const float3 error = target - center - float3(cb.previousSceneOffset.x, 0, cb.previousSceneOffset.y);
+    if (dot(error, error) < radius * radius)
+    {
+      break;
+    }
+    const float3 u = OpticalPositionPrevious[p + int2(1, 0)].xyz - center;
+    const float3 v = OpticalPositionPrevious[p + int2(0, 1)].xyz - center;
+    const float3 crossUV = cross(u, v);
+    const float det = dot(crossUV, crossUV);
+    if (!(det > 1e-4f * dot(u, u) * dot(v, v)))
+    {
+      break;
+    }
+    const float2 offset = float2(dot(cross(error, v), crossUV), dot(cross(u, error), crossUV)) / det;
+    const float2 next = float2(p) + 0.5f + offset;
+    if (!all(isfinite(next)) || any(next < 0) || any(next >= cb.camera.resolution))
+    {
+      break;
+    }
+    point = next;
+  }
+  return point;
+}
+
+bool previousOpticalLight(float2 coordinate, uint key, MinimalSurfaceInteraction target,
+  float3 normal, float radius, out uint4 record)
+{
+  record = 0;
+  if (!(radius > 0.0f))
+  {
+    return false;
+  }
+  const uint2 cell = uint2(coordinate) >> 1;
+  const uint4 sample = OpticalLightPrevious[cell];
+  if (((sample.z ^ key) & 0xfff4u) != 0)
+  {
+    return false;
+  }
+  const uint2 pixel = cell * 2u + opticalQuadOffset(sample.z);
+  const MinimalSurfaceInteraction source = minimalSurfaceInteractionReadPrevious(
+    pixel, OpticalPositionPrevious, cb.previousSceneOffset);
+  const float3 delta = source.position - target.position;
+  const float2 oct = float2((sample.z >> 16) & 255u, sample.z >> 24) * (2.0f / 255.0f) - 1.0f;
+  if (!(dot(delta, delta) <= radius * radius && abs(dot(delta, target.geometryNormal)) < radius * 0.0625f &&
+        dot(source.geometryNormal, target.geometryNormal) >= 0.999f &&
+        dot(signedOctahedralToSphereDirection(oct), normal) > 0.998f))
+  {
+    return false;
+  }
+  record = sample;
+  return true;
+}
+
+// Both records contain only surface lighting. Visibility along the camera
+// prefix or either optical segment is applied later by the normal composite.
+struct OpticalLightReuse
+{
+  uint4 incident;
+  uint tag;
+  uint indirect;
+  bool matched;
+};
+
+OpticalLightReuse opticalLightReuse(uint2 pixel, uint2 slot, GeometryFlags flags, MinimalRayInteraction hit,
+  MinimalSurfaceInteraction surface, PolymorphicSurfaceMaterialInteraction material, bool transmitted)
+{
+  OpticalLightReuse result = {};
+  const bool reflection = !flags.primarySelectedIntegrationSurface;
+  if (!reflection && !ownsOpticalLight(pixel))
+  {
+    return result;
+  }
+  const float source = reflection ? SecondaryLinearViewZ[slot] : 0.0f;
+  if ((reflection && source <= 0.0f) || !supportsOpticalLightReuse(flags, material))
+  {
+    return result;
+  }
+  const uint draw = reflection ? uint(source) - 1u : uint(SharedSurfaceIndex[slot]);
+  if (draw >= SURFACE_INDEX_INVALID)
+  {
+    return result;
+  }
+  const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(material);
+  // A black channel cannot be demodulated into incident lighting.
+  if (transmitted && any(opaque.albedo < 1.0f / 63.0f))
+  {
+    return result;
+  }
+  const uint key = opticalLightKey(draw, opaque, flags.objectMask, transmitted);
+  if (key == 0u)
+  {
+    return result;
+  }
+  result.tag = key | opticalQuadIndex(pixel);
+  if (!reflection && !transmitted)
+  {
+    return result;
+  }
+  float3 anchor = surface.position;
+  if (transmitted)
+  {
+    const CameraDirections view = cameraPixelCoordinateToDirection(cb.camera, pixel);
+    anchor = cameraGetWorldPosition(cb.camera) + view.worldDirection * (InterfaceViewZ[pixel] / view.viewDirection.z);
+  }
+  float2 point;
+  if (projectPreviousReceiver(anchor, point))
+  {
+    const float radius = min(2.0f * abs(hit.coneRadius), 0.04f * cb.metersToWorldUnitScale);
+    if (transmitted)
+    {
+      point = previousTransmissionPixel(point, surface.position, radius);
+    }
+    uint4 sample;
+    if (previousOpticalLight(point, key, surface, opaque.shadingNormal, radius, sample))
+    {
+      result.matched = true;
+      result.incident = sample;
+      result.indirect = sample.w;
+    }
+  }
+  return result;
+}

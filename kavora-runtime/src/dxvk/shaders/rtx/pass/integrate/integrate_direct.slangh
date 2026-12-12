@@ -28,9 +28,9 @@
 #include "rtx/concept/ray/ray.slangh"
 #include "rtx/concept/surface/surface.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
 #include "rtx/algorithm/integrator_direct.slangh"
 #include "rtx/pass/nrc/nrc_surface_queries.slangh"
-#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 
 #ifndef SHADOW_TERMINATOR_FIX_ALLOWED
@@ -217,6 +217,7 @@ void integrate_direct_pass(uvec2 threadIndex)
     return;
   }
 
+  uint lightingEvents = 0;
   const float selectionPdf = SharedIntegrationSurfacePdf[compactedCoordinate];
   Ray viewRay = {};
   viewRay.spreadAngle = float(float16_t(cb.screenSpacePixelSpreadHalfAngle));
@@ -272,10 +273,25 @@ void integrate_direct_pass(uvec2 threadIndex)
         cb.nrcArgs.nrcConstants.learnIrradiance ? query.albedo + query.specular : float3(1.0f));
     }
 
+    OpticalLightReuse reuse = {};
+    if (cb.nrcArgs.reuseOpticalLighting && cb.nrcArgs.opticalQueryLimit != 0 &&
+        !cb.nrcArgs.nrcConstants.radianceCacheDirect)
+    {
+      const bool ordinary = !geometryFlags.performedAnyPSR() && endpoint.primarySelectedIntegrationSurface;
+      const bool transmitted = endpoint.primarySelectedIntegrationSurface && !companion && !cachedReceiver &&
+        selectionPdf == 1.0f && !trainsAtReceiver;
+      if (ordinary || (independent && shadeBoth && (transmitted ||
+          (!endpoint.primarySelectedIntegrationSurface && cachedReceiver && (companion || !trainsAtReceiver)))))
+      {
+        reuse = opticalLightReuse(pixelCoordinate, compactedCoordinate, endpoint, rayHit, surface, material,
+          !ordinary && transmitted);
+      }
+    }
+
     if (cb.nrcArgs.reuseOpticalLighting && shadeBoth && !endpoint.primarySelectedIntegrationSurface)
     {
       captureOpticalLightingDonor(compactedCoordinate, rayHit, surface, material, endpoint,
-        independent && !cachedFullRadiance);
+        independent && !cachedFullRadiance && !reuse.matched);
     }
 
     // Denoising uses the opacity-adjusted reflectivity after the last material read.
@@ -316,13 +332,13 @@ void integrate_direct_pass(uvec2 threadIndex)
       shadeBoth ? 1.0f : selectionPdf, !independent && !companion && endpoint.primarySelectedIntegrationSurface,
       viewRay, rayHit, surface, packedTbn, material, companion, companionCoordinates,
       !cachedFullRadiance || (!companion && trainsAtReceiver),
-      evaluateReceiverEmissive, !companion && trainsAtReceiver);
+      evaluateReceiverEmissive, !companion && trainsAtReceiver, reuse, lightingEvents);
   }
 
   if (shadeBoth && cb.nrcArgs.opticalQueryLimit != 0)
   {
     // Also clear legacy and unadmitted material words before switching their role.
-    const uint flags = cached | (requested << kOpticalRequestShift) | (trainsAtReceiver ? kOpticalTraining : 0u) |
+    const uint flags = lightingEvents | cached | (requested << kOpticalRequestShift) | (trainsAtReceiver ? kOpticalTraining : 0u) |
       (traceToEnd ? kOpticalTraceToEnd : 0u);
     OpticalDirectMaterialData[compactedCoordinate] = uint4(firstQuery, queryModulation, flags);
   }

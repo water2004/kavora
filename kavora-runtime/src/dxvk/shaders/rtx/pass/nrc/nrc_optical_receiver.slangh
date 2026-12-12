@@ -12,6 +12,10 @@ static const uint kOpticalFullRadiance = 8u;
 static const uint kOpticalTraining = 16u;
 static const uint kOpticalRequestShift = 5u;
 static const uint kOpticalTraceToEnd = 1u << 7;
+static const uint kOpticalDirectT = 1u << 8;
+static const uint kOpticalDirectR = 1u << 9;
+static const uint kOpticalReusedDirect = 1u << 10;
+static const uint kOpticalReusedIndirect = 1u << 11;
 
 bool opticalReceiverCached(uint mask, bool primary)
 {

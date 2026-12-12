@@ -45,6 +45,8 @@ namespace dxvk {
     &RaytracingFrame::m_primaryWorldShadingNormal,
     &RaytracingFrame::m_primaryPerceptualRoughness,
     &RaytracingFrame::m_primaryAlbedo,
+    &RaytracingFrame::getCurrentOpticalLighting, &RaytracingFrame::getPreviousOpticalLighting,
+    &RaytracingFrame::getPreviousPrimaryWorldPositionWorldTriangleNormal, &RaytracingFrame::m_primaryLinearViewZ,
     &RaytracingFrame::m_primaryViewDirection,
     &RaytracingFrame::m_primaryConeRadius,
     &RaytracingFrame::getCompactedPrimaryWorldPositionWorldTriangleNormal,

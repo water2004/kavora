@@ -672,6 +672,22 @@ namespace dxvk {
       opticalDirectMaterial = createImageResource(ctx, "optical direct material", compactedExtent, VK_FORMAT_R32G32B32A32_UINT);
     }
 
+    // One unexposed receiver-light sample per 2x2 camera pixels. Only the
+    // immediately preceding frame can be read, never the current dispatch.
+    const bool reuseLighting = opticalDirectMaterial.isValid() &&
+      RtxOptions::independentReflections() && RtxOptions::reuseOpticalLighting();
+    const VkExtent3D lightExtent = { (m_downscaledExtent.width + 1) / 2, (m_downscaledExtent.height + 1) / 2, 1 };
+    for (auto& lighting : m_raytracingOutput.m_opticalLighting) {
+      if (!reuseLighting) {
+        lighting.reset();
+      } else if (!lighting.isValid() || lighting.image->info().extent != lightExtent) {
+        lighting = createImageResource(ctx, "Optical incident lighting", lightExtent, VK_FORMAT_R32G32B32A32_UINT);
+      } else if (resetHistory || isCameraCut || &lighting == &m_raytracingOutput.getCurrentOpticalLighting()) {
+        // No writer exists for an entirely inactive quad.
+        ctx->clearColorImage(lighting.image, VkClearColorValue{}, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 });
+      }
+    }
+
     auto& opticalCoordinates = m_raytracingOutput.m_opticalDirectCoordinates;
     const bool traceDisplacementShadows = opticalDirectMaterial.isValid() && sceneManager.getActivePOMCount() > 0 &&
       RtxOptions::Displacement::mode() != DisplacementMode::Off && RtxOptions::Displacement::enableDirectLighting();

@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors.
+// SPDX-License-Identifier: MIT
+#pragma once
+
+// A history sample represents a real active primary receiver, never the
+// camera-composited pixel. x = incident RGB9E5, y = oct light direction,
+// z = receiver key and subpixel, w = unmodulated indirect diffuse.
+// Transmitted receivers store a validated prior diffuse estimate in x
+// for this frame's resolve. It is never fed back into w.
+static const uint kOpticalLightTransmission = 4u;
+static const uint kOpticalLightMatched = 8u;
+
+uint opticalQuadIndex(uint2 pixel)
+{
+  return (pixel.x & 1u) | ((pixel.y & 1u) << 1);
+}
+
+uint2 opticalQuadOffset(uint index)
+{
+  return uint2(index & 1u, (index >> 1) & 1u);
+}
+
+// Both producers use the same election. No atomics or per-pixel indirection.
+// An inactive tile is cleared by the frame's normal resource setup.
+bool ownsOpticalLight(uint2 pixel)
+{
+  // Keep the same candidate for adjacent frames so that coverage isn't
+  // anticorrelated with reprojection in a still scene.
+  const uint first = (cb.frameIdx >> 1) & 3u;
+  const uint local = opticalQuadIndex(pixel);
+  if (cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
+  {
+    return local == first;
+  }
+  [unroll]
+  for (uint i = 0; i < 3; ++i)
+  {
+    const uint index = first ^ i;
+    if (index == local)
+    {
+      break;
+    }
+    const uint2 other = (pixel & ~1u) + opticalQuadOffset(index);
+    if (all(other < cb.camera.resolution) && uint(CompactedPixelIndices[other]) != kInvalidCompactedIndex)
+    {
+      return false;
+    }
+  }
+  return true;
+}

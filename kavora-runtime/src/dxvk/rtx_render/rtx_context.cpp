@@ -1403,7 +1403,8 @@ namespace dxvk {
       // already reconciled that this frame, so the flag is the condition.
       const bool willNrdDenoise = getResourceManager().areNrdDenoisingGuideResourcesAllocated();
       constants.writeSecondaryDenoisingGuides = willNrdDenoise;
-      constants.nrcArgs.reuseOpticalLighting = constants.enableIndependentReflections && useRR &&
+      constants.nrcArgs.reuseOpticalLighting = getResourceManager().getRaytracingOutput().getCurrentOpticalLighting().isValid() &&
+        constants.enableIndependentReflections && useRR &&
         constants.enableDirectLighting && !constants.offlineReferenceAccumulation && !willNrdDenoise &&
         RtxOptions::reuseOpticalLighting();
       constants.writePrimaryDenoisingNormal = willNrdDenoise;
