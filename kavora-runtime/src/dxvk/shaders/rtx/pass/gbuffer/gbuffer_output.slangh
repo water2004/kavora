@@ -57,10 +57,12 @@ void writeOpticalInterface(uvec2 pixel, VirtualHitProjection projection, Surface
   flags.isEmissive = any(material.emissiveRadiance > 0.0f);
   motionBlurSurfaceFlagsWriteToGBuffer(flags, ivec2(pixel), PrimarySurfaceFlags);
 
+  // Carry the same camera transmittance as the receiver added by recordOpticalResponse.
+  const float3 diffuse = diffuseWeight * attenuation;
   const float3 specular = specularReflectance * rrPathTint(attenuation);
   const uint pathFlags = viewModel ? kOpticalInterfaceViewModel : 0u;
   OpticalInterfaceData[pixel] = uint4(asuint(coneRadius), asuint(refractionScale),
-    packOpticalGuideColor(diffuseWeight) | kOpticalGuideHasSurface, packOpticalGuideColor(specular) | pathFlags);
+    packOpticalGuideColor(diffuse) | kOpticalGuideHasSurface, packOpticalGuideColor(specular) | pathFlags);
 
   const bool useRR = GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR;
   if (useRR)

@@ -345,9 +345,13 @@ void main(uint2 threadId : SV_DispatchThreadID)
 
   if (foreground.x > 0.0f)
   {
-    // Unit-white response of the common weather medium, followed by the chosen layer.
+    // Independent diffuse responses already include camera transmittance.
+    // Add the weather medium's unit-white scattering once, on the diffuse channel.
     const float4 background = PrimaryAlbedo[pixelCoordinate];
-    PrimaryAlbedo[pixelCoordinate] = float4((1.0f - foreground.x) * background.rgb + foreground.y, background.a);
+    const float3 diffuse = hasIndependentOpticalGuide(opticalGuide)
+      ? saturate(background.rgb + foreground.y)
+      : (1.0f - foreground.x) * background.rgb + foreground.y;
+    PrimaryAlbedo[pixelCoordinate] = float4(diffuse, background.a);
   }
   writeDebugViewOutputs(pixelCoordinate);
 }
