@@ -5,7 +5,21 @@ import "rtx/concept/volume/volume_nrc_grid.slang";
 import "rtx/pass/volume_parameters.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
 #include "rtx/pass/volumetrics/volume_nrc.h"
+#include "rtx/pass/volumetrics/volume_sky_sampling.h"
 #include "rtx/utility/shader_types.slangh"
+
+static const float kNrcLossFloor = 0.01f;
+
+// Measure the frame in units of its incident sky DC. All four moments and
+// all colours use the same unit. The floor of the relative loss also bounds
+// the reciprocal for a black sky or a scene lit only by local emitters.
+public float volumeNrcRadianceUnit(Texture2D<float4> sky)
+{
+  const float3 dc = float3(sky[uint2(0, VOLUME_SKY_MOMENTS_ROW)].w,
+    sky[uint2(1, VOLUME_SKY_MOMENTS_ROW)].w, sky[uint2(2, VOLUME_SKY_MOMENTS_ROW)].w);
+  const float luminance = dot(dc, float3(0.25f, 0.5f, 0.25f));
+  return sqrt(kNrcLossFloor + luminance * luminance);
+}
 
 public struct VolumeNrcFeature
 {
@@ -205,7 +219,7 @@ public void trainVolumeRadiance(VolumeNrcEncoding encoding, StructuredBuffer<flo
 
   // All channels share the detached DC luminance in the relative L2 loss.
   const float dc = dot(float3(prediction[3], prediction[7], prediction[11]), float3(0.25f, 0.5f, 0.25f));
-  const float normalizer = rcp(0.01f + dc * dc);
+  const float normalizer = rcp(kNrcLossFloor + dc * dc);
   float hiddenPartials[VOLUME_NRC_WIDTH] = {};
   [unroll]
   for (uint c = 0; c < VOLUME_NRC_OUTPUTS; c++)

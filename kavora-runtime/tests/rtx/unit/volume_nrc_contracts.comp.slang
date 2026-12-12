@@ -9,6 +9,7 @@ StructuredBuffer<VolumeNrcFeature> Features;
 RWStructuredBuffer<int> Gradients;
 ByteAddressBuffer PackedWeights;
 StructuredBuffer<float4> Queries;
+Texture2D<float4> IncidentSky;
 Sampler3D<float4>.Handle Atlas;
 RWStructuredBuffer<float4> Results;
 uint Count;
@@ -24,6 +25,13 @@ void decode(uint lane : SV_GroupIndex)
   {
     Results[lane] = value.moments[lane];
   }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void sceneUnit()
+{
+  Results[0] = volumeNrcRadianceUnit(IncidentSky);
 }
 
 [shader("compute")]

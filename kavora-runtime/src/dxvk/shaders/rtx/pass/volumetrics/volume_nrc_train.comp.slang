@@ -10,6 +10,8 @@ layout(binding = VOLUME_NRC_OBSERVATIONS_BINDING)
 StructuredBuffer<VolumeNrcObservation> Observations;
 layout(binding = VOLUME_NRC_SURFACE_RADIANCE_BINDING)
 StructuredBuffer<float3> SurfaceRadiance;
+layout(binding = VOLUME_NRC_SKY_SAMPLES_BINDING)
+Texture2D<float4> SkySamples;
 layout(binding = VOLUME_NRC_FEATURES_BINDING)
 StructuredBuffer<VolumeNrcFeature> Features;
 layout(binding = VOLUME_NRC_PARAMETERS_BINDING)
@@ -34,5 +36,9 @@ void main(uint index : SV_DispatchThreadID)
     radiance.addRadiance(sanitize(outgoing * observation.path.weight, float3(0)),
       snorm2x16ToSphereDirection(observation.path.direction));
   }
+  // The observation and recursive continuation are in physical units.
+  const float inverseUnit = rcp(volumeNrcRadianceUnit(SkySamples));
+  [unroll]
+  for (uint c = 0; c < 3; c++) radiance.moments[c] *= inverseUnit;
   trainVolumeRadiance(VolumeNrcEncoding(cb.volumeArgs, Features, observation.position), Parameters, radiance, Gradients);
 }

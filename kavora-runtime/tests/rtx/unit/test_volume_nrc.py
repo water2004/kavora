@@ -25,6 +25,21 @@ def check_decoder(device, kernel):
     print("PASS all 12 RGB coefficients from both FP16 cooperative-vector layers")
 
 
+def check_sky_unit(device, kernel):
+    # Only the DC column of the sky moments participates. Test a black
+    # environment, unequal colour channels and a daylight intensity jump.
+    for rgb in [(0, 0, 0), (0.02, 0.04, 0.08), (16, 8, 2)]:
+        data = np.full((4, 3, 4), 100, np.float32)
+        data[3, :, 3] = rgb
+        sky = device.create_texture(type=spy.TextureType.texture_2d, format=spy.Format.rgba32_float,
+                                    width=3, height=4, usage=spy.TextureUsage.shader_resource, data=data)
+        out = device.create_buffer(element_count=1, struct_size=16, usage=spy.BufferUsage.unordered_access)
+        kernel.dispatch(thread_count=[1, 1, 1], vars={"IncidentSky": sky, "Results": out})
+        unit = out.to_numpy().view(np.float32).ravel()[0]
+        np.testing.assert_allclose(unit, np.hypot(.1, np.dot(rgb, [.25, .5, .25])), rtol=1e-6)
+    print("PASS finite sky DC units from black to daylight")
+
+
 def check_atlas(device, kernel):
     c0, c1 = np.sqrt(np.array([1, 3]) / (4 * np.pi))
     # Each Z slab carries a channel. The cascades along X have energies 1, 2 and 4.
@@ -85,7 +100,8 @@ def check_gradients(device, kernel):
 
 def main():
     device = spy.Device(type=spy.DeviceType.vulkan, compiler_options={"include_paths": [str(HERE), str(SHADERS)]})
-    for entry, check in (("decode", check_decoder), ("lookup", check_atlas), ("trainRareLight", check_gradients)):
+    for entry, check in (("decode", check_decoder), ("lookup", check_atlas),
+                         ("sceneUnit", check_sky_unit), ("trainRareLight", check_gradients)):
         program = device.load_program("volume_nrc_contracts.comp.slang", [entry])
         check(device, device.create_compute_kernel(program))
 

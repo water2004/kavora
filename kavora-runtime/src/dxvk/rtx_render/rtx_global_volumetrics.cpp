@@ -1009,6 +1009,7 @@ namespace dxvk {
 
   void RtxGlobalVolumetrics::updateVolumeNrc(RtxContext* ctx, const DxvkBufferSlice& radiance) {
     ScopedGpuProfileZone(ctx, "Volume NRC Train");
+    ctx->bindResourceView(VOLUME_NRC_SKY_SAMPLES_BINDING, m_volumeSkySamples.view, nullptr);
     ctx->clearBuffer(m_volumeNrcGradients, 0, m_volumeNrcGradients->info().size, 0);
     ctx->bindResourceBuffer(VOLUME_NRC_OBSERVATIONS_BINDING, DxvkBufferSlice(m_volumeNrcObservations));
     ctx->bindResourceBuffer(VOLUME_NRC_SURFACE_RADIANCE_BINDING, radiance);
