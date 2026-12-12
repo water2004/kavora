@@ -23,6 +23,8 @@
 #define RAB_HAS_CURRENT_GBUFFER 1
 #pragma once
 
+#include "rtx/pass/integrate/surface_sky_directions.slangh"
+
 float getLobeAngleFromMaterial(OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction)
 {
   const float perceptualRoughnessSquared = opaqueSurfaceMaterialInteraction.isotropicRoughness;
@@ -89,8 +91,13 @@ void evaluateReceiverEmissiveNee(
     if (any(lightSample.radiance > 0))
     {
       vec3 inputDirection = normalize(lightSample.position - minimalSurfaceInteraction.position);
-      float brdfSampleSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
-        opaqueSurfaceMaterialInteraction, opaqueLobeSampling(cb), minimalRayInteraction.viewDirection, inputDirection);
+      // Both sides of first-bounce MIS must use the actual sky/cosine mixture.
+      const float cosinePdf = opaqueSurfaceMaterialInteractionCalcDiffuseReflectionSolidAnglePdf(
+        opaqueSurfaceMaterialInteraction, minimalRayInteraction.viewDirection, inputDirection);
+      const float diffusePdf = SkyDiffuseDirections::diffusePdf(inputDirection,
+        opaqueSurfaceMaterialInteraction.shadingNormal, cosinePdf);
+      const float brdfSampleSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
+        opaqueSurfaceMaterialInteraction, opaqueLobeSampling(cb), minimalRayInteraction.viewDirection, inputDirection, diffusePdf);
       float misWeight = lightSample.solidAnglePdf / (brdfSampleSolidAnglePdf + lightSample.solidAnglePdf);
       lightSample.radiance *= misWeight;
 

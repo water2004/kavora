@@ -33,6 +33,12 @@ Texture2D<uint16_t> SharedFlags;
 layout(binding = INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_DATA)
 Texture2D<uint4> OpticalReceiverData;
 
+[[vk::binding(INTEGRATE_NEE_BINDING_SKY_CDF)]]
+Texture2D<float> SkyLuminanceCdf;
+
+[[vk::binding(INTEGRATE_NEE_BINDING_SKY_SAMPLES)]]
+Texture2D<float4> SkySampleBank;
+
 layout(r32ui, binding = INTEGRATE_NEE_BINDING_SHARED_MATERIAL_DATA0_INPUT)
 Texture2D<uint> SharedMaterialData0;
 

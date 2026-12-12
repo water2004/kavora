@@ -27,6 +27,7 @@
 #include "rtx_options.h"
 #include "rtx_sparse_rendering.h"
 #include "rtx_neural_radiance_cache.h"
+#include "rtx_global_volumetrics.h"
 #include "rtx_debug_view.h"
 
 #include "rtx/pass/common_binding_indices.h"
@@ -58,6 +59,7 @@
 #include "dxvk_scoped_annotation.h"
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_neural_radiance_cache.h"
+#include "rtx_global_volumetrics.h"
 
 namespace dxvk {
 
@@ -152,6 +154,8 @@ namespace dxvk {
 
         TEXTURE2D(INTEGRATE_NEE_BINDING_SHARED_FLAGS_INPUT)
         TEXTURE2D(INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_DATA)
+        TEXTURE2D(INTEGRATE_NEE_BINDING_SKY_CDF)
+        TEXTURE2D(INTEGRATE_NEE_BINDING_SKY_SAMPLES)
         TEXTURE2D(INTEGRATE_NEE_BINDING_SHARED_INTEGRATION_SURFACE_PDF_INPUT)
         TEXTURE2D(INTEGRATE_NEE_BINDING_SHARED_MATERIAL_DATA0_INPUT)
         TEXTURE2D(INTEGRATE_NEE_BINDING_SHARED_MATERIAL_DATA1_INPUT)
@@ -394,6 +398,9 @@ namespace dxvk {
     // Inputs
 
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_SHARED_FLAGS_INPUT, resources.get<&RaytracingFrame::m_sharedFlags>().view, nullptr);
+    const auto& sky = ctx->getDevice()->getCommon()->metaGlobalVolumetrics();
+    ctx->bindResourceView(INTEGRATE_NEE_BINDING_SKY_CDF, sky.getSkyLuminanceCdf(), nullptr);
+    ctx->bindResourceView(INTEGRATE_NEE_BINDING_SKY_SAMPLES, sky.getSkySamples(), nullptr);
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_DATA, resources.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_SHARED_INTEGRATION_SURFACE_PDF_INPUT, resources.get<&RaytracingFrame::m_sharedIntegrationSurfacePdf>().view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_SHARED_MATERIAL_DATA0_INPUT, resources.get<&RaytracingFrame::m_sharedMaterialData0>().view, nullptr);

@@ -626,7 +626,8 @@ public float opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
   OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
   OpaqueLobeSampling lobeSampling,
   vec3 viewDirection,
-  vec3 inputDirection)
+  vec3 inputDirection,
+  float diffuseSolidAnglePdf)
 {
   // Return the average of all the lobe PDFs
   // Note: Only lobes which are possible and specifically involved in reflections are included
@@ -639,7 +640,6 @@ public float opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
     opaqueSurfaceMaterialInteraction, viewDirection, lobeSampling,
     diffuseReflectionProbability, specularReflectionProbability, opacityTransmissionProbability, diffuseTransmissionProbability);
 
-  const float diffuseSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcDiffuseReflectionSolidAnglePdf(opaqueSurfaceMaterialInteraction, viewDirection, inputDirection);
   const float specularSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcSpecularReflectionSolidAnglePdf(opaqueSurfaceMaterialInteraction, viewDirection, inputDirection);
   const float diffuseTransmissionSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcDiffuseTransmissionSolidAnglePdf(opaqueSurfaceMaterialInteraction, viewDirection, inputDirection);
 
