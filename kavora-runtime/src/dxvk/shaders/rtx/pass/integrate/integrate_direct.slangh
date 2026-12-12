@@ -286,7 +286,9 @@ void integrate_direct_pass(uvec2 threadIndex)
       }
     }
 
-    if (!companion)
+    // A terminated camera path needs no indirect seed. Its training path,
+    // when selected on the SDK lattice, still samples the original receiver.
+    if (!companion && (!cachedReceiver || trainsAtReceiver || shaderDebugView(cb.debugView) != DEBUG_VIEW_DISABLED))
     {
       sampleAndStoreIndirectRayPathSample(pixelCoordinate, compactedCoordinate, viewRay, selectionPdf,
         rayHit, surface, packedTbn, material, endpoint, evaluateReceiverEmissive);

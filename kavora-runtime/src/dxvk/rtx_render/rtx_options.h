@@ -661,7 +661,7 @@ namespace dxvk {
     RTX_OPTION_ENV("rtx.experimental", bool, independentReflections, false, "RTX_INDEPENDENT_REFLECTIONS",
       "Use the first optical interface for Ray Reconstruction guides on non-planar and mixed materials, and integrate their reflection and transmission separately.");
 
-    RTX_OPTION("rtx.experimental", bool, reuseOpticalLighting, true,
+    RTX_OPTION("rtx.experimental", bool, reuseOpticalLighting, false,
       "Reuse compatible diffuse light samples from visible surfaces at independently traced reflection hits.");
 
     RTX_OPTION("rtx", bool, enablePSRR, true,
