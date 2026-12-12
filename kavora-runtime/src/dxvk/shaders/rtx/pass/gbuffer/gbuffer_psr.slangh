@@ -27,6 +27,7 @@ import "rtx/utility/quaternion.slang";
 
 import "rtx/pass/gbuffer/gbuffer_motion.slang";
 import "rtx/concept/surface_material/optical_direct_material.slang";
+import "rtx/concept/surface_material/subsurface_material.slang";
 #include "rtx/pass/gbuffer/gbuffer_output.slangh"
 #include "rtx/pass/gbuffer/gbuffer_water_footprint.slangh"
 #ifdef PSR_QUEUE_INITIAL
@@ -290,7 +291,7 @@ bool opticalTrainingPixel(uint2 pixel)
 // it will write all shared fields before direct, including the NRC camera state.
 [ForceInline]
 void storeOpticalReceiver(__ref GeometryPSRResolverState state, RayInteraction interaction,
-  SurfaceInteraction surface, PolymorphicSurfaceMaterialInteraction material)
+  SurfaceInteraction surface, PolymorphicSurfaceMaterialInteraction material, bool staticReceiver)
 {
   const uint2 slot = state.compactedCoordinate;
   if (!GBUFFER_FEATURE_DLSSRR || !cb.enableDLSSRR || cb.offlineReferenceAccumulation || !cb.enableDirectLighting ||
@@ -308,13 +309,18 @@ void storeOpticalReceiver(__ref GeometryPSRResolverState state, RayInteraction i
 
   OpticalDirectMaterial direct = { OpticalDirectMaterialData[slot] };
   const bool schedule = cb.nrcArgs.opticalQueryLimit != 0 && state.independentOptics;
-  // NRC has no film, tangent, relief, transmission or medium input.
-  // Keep the first scatter under water on the real path. Thin glass
-  // exiting into air has no active medium and remains eligible.
   const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(material);
+  // Thin diffuse transmission is a local lobe, not a medium transition.
+  // A stationary two-sided receiver can share the camera network's indirect
+  // estimate at the same position, normal and view. Evaluate its directional
+  // backlighting on the current frame. Never substitute a diffusion profile.
+  const bool indirectThin = staticReceiver && !cb.nrcArgs.nrcConstants.radianceCacheDirect &&
+    isThinOpaqueSubsurfaceMaterial(opaque);
+  // Film, relief, a refracted first scatter inside a medium and nonlocal
+  // transmission need information absent from the surface cache input.
   const bool cacheable = schedule && state.mediumState == SURFACE_INDEX_INVALID &&
     !state.pomOpaqueSurfaceEncountered && !any(material.emissiveRadiance > 0.0f) &&
-    !polymorphicSurfaceMaterialInteractionHasSubsurface(material) && opaque.opacity == 1.0f &&
+    (!polymorphicSurfaceMaterialInteractionHasSubsurface(material) || indirectThin) && opaque.opacity == 1.0f &&
     opaque.thinFilmThickness == 0.0f && all(opaque.anisotropicRoughness >= 0.04f) &&
     calcBt709Luminance(opaque.albedo) > calcBt709Luminance(opaque.baseReflectivity) &&
     (cb.nrcArgs.wrapPositionsToSceneBounds ||
@@ -726,7 +732,7 @@ void geometryPSRResolverVertex(
     !geometryPSRResolverState.viewModelOpticalPath && WaterOpticsCurrent[geometryPSRResolverState.pixelCoordinate].y != 0;
   if (finalReceiver && (waterOpticalPath || geometryPSRResolverState.independentOptics))
   {
-    storeOpticalReceiver(geometryPSRResolverState, interaction, surfaceInteraction, material);
+    storeOpticalReceiver(geometryPSRResolverState, interaction, surfaceInteraction, material, surface.isStatic);
   }
 
   RNG randomState = createRNG(geometryPSRResolverState.pixelCoordinate, cb.frameIdx);
