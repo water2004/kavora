@@ -53,6 +53,9 @@ namespace dxvk {
         TEXTURE2D(DEMODULATE_BINDING_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_SECONDARY_LINEAR_VIEW_Z_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_SECONDARY_ALBEDO_INPUT)
+        TEXTURE2D(DEMODULATE_BINDING_SECONDARY_WORLD_SHADING_NORMAL_INPUT)
+        TEXTURE2D(DEMODULATE_BINDING_SECONDARY_VIEW_DIRECTION_INPUT)
+        TEXTURE2D(DEMODULATE_BINDING_OPTICAL_EMISSIVE_DIFFUSE)
         TEXTURE2D(DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_TILE_ACTIVE_COUNTS_INPUT)
@@ -114,6 +117,12 @@ namespace dxvk {
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT, resources.get<&RaytracingFrame::m_secondaryVirtualWorldShadingNormalPerceptualRoughness>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_LINEAR_VIEW_Z_INPUT, resources.get<&RaytracingFrame::m_secondaryLinearViewZ>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_ALBEDO_INPUT, resources.get<&RaytracingFrame::m_secondaryAlbedo>().view, nullptr);
+    const bool reuseLighting = resources.get<&RaytracingFrame::m_raytraceArgs>().nrcArgs.reuseOpticalLighting;
+    ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_WORLD_SHADING_NORMAL_INPUT, resources.get<&RaytracingFrame::m_secondaryWorldShadingNormal>().view, nullptr);
+    ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_VIEW_DIRECTION_INPUT,
+      reuseLighting ? resources.get<&RaytracingFrame::m_secondaryViewDirection>().view(Resources::AccessType::Read) : nullptr, nullptr);
+    ctx->bindResourceView(DEMODULATE_BINDING_OPTICAL_EMISSIVE_DIFFUSE,
+      reuseLighting ? resources.get<&RaytracingFrame::m_secondaryVirtualMotionVector>().view(Resources::AccessType::Read) : nullptr, nullptr);
 
     ctx->bindResourceView(DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);

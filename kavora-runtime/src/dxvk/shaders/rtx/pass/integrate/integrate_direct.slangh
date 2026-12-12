@@ -147,8 +147,7 @@ void integrate_direct_pass(uvec2 threadIndex)
 
   if (secondaryGBufferMiss || (geometryFlags.primarySelectedIntegrationSurface && !shadeBoth))
   {
-    SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
-    SecondaryCombinedSpecularLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
+    clearSecondaryLighting(compactedCoordinate, geometryFlags, primaryGBufferMiss);
   }
 
   // A missed indirect lobe can still have a finite companion receiving direct light.
@@ -204,6 +203,12 @@ void integrate_direct_pass(uvec2 threadIndex)
       SurfaceQueryParameters[firstQuery + receiver] = query;
       queryModulation[receiver] = NrcEncodeLogLuvHdr(
         cb.nrcArgs.nrcConstants.learnIrradiance ? query.albedo + query.specular : float3(1.0f));
+    }
+
+    if (cb.nrcArgs.reuseOpticalLighting && shadeBoth && !endpoint.primarySelectedIntegrationSurface)
+    {
+      captureOpticalLightingDonor(compactedCoordinate, rayHit, surface, material, endpoint,
+        independent && !(cachedPair && cb.nrcArgs.nrcConstants.radianceCacheDirect));
     }
 
     // Denoising uses the opacity-adjusted reflectivity after the last material read.

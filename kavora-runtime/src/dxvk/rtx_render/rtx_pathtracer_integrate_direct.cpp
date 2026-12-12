@@ -67,6 +67,10 @@ namespace dxvk {
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_SUBSURFACE_DIFFUSION_PROFILE_DATA_INPUT)
         STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_ACTIVE_PIXEL_COORDS_INPUT)
         STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_ACTIVE_PIXEL_COUNT_INPUT)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_COMPACTED_PIXEL_INDICES)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_TILE_ACTIVE_COUNTS)
+        RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_LINEAR_VIEW_Z)
+        RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_OPTICAL_EMISSIVE_DIFFUSE)
 
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_PRIMARY_WORLD_SHADING_NORMAL_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_PRIMARY_PERCEPTUAL_ROUGHNESS_INPUT)
@@ -173,6 +177,13 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_SUBSURFACE_DIFFUSION_PROFILE_DATA_INPUT, resources.get<&RaytracingFrame::m_sharedSubsurfaceDiffusionProfileData>().view, nullptr);
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_ACTIVE_PIXEL_COORDS_INPUT, optionalBufferSlice(resources.get<&RaytracingFrame::m_sparseRenderingActivePixelCoords>()));
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_ACTIVE_PIXEL_COUNT_INPUT, optionalBufferSlice(resources.get<&RaytracingFrame::m_sparseRenderingActivePixelCount>()));
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_COMPACTED_PIXEL_INDICES, resources.get<&RaytracingFrame::m_sparseRenderingCompactedPixelIndices>().view, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_TILE_ACTIVE_COUNTS, resources.get<&RaytracingFrame::m_sparseRenderingTileActiveCounts>().view, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_LINEAR_VIEW_Z, resources.get<&RaytracingFrame::m_secondaryLinearViewZ>().view, nullptr);
+    // RR leaves this dense NRD guide available between the last PSR seed read and alpha composition.
+    const bool reuseLighting = resources.get<&RaytracingFrame::m_raytraceArgs>().nrcArgs.reuseOpticalLighting;
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_OPTICAL_EMISSIVE_DIFFUSE,
+      reuseLighting ? resources.get<&RaytracingFrame::m_secondaryVirtualMotionVector>().view(Resources::AccessType::Write) : nullptr, nullptr);
 
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_PRIMARY_WORLD_SHADING_NORMAL_INPUT, resources.get<&RaytracingFrame::m_primaryWorldShadingNormal>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_PRIMARY_PERCEPTUAL_ROUGHNESS_INPUT, resources.get<&RaytracingFrame::m_primaryPerceptualRoughness>().view, nullptr);

@@ -373,7 +373,10 @@ void geometryResolverOutputSurface<
   }
   else if (storesGBuffer)
   {
-    imageStore(SecondaryLinearViewZ, compactedCoordinate, projection.linearViewZ);
+    // RR has no secondary depth input. Retain the reflected draw identity until direct lighting.
+    const float secondaryDepthOrSurface = cb.nrcArgs.reuseOpticalLighting
+      ? (preserveCameraSurface ? float(rayInteraction.surfaceIndex + 1u) : 0.0f) : projection.linearViewZ;
+    imageStore(SecondaryLinearViewZ, compactedCoordinate, secondaryDepthOrSurface);
     imageStore(SecondaryHitDistance, compactedCoordinate, virtualHitDistance);
   }
 

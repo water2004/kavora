@@ -89,6 +89,10 @@
 #define INTEGRATE_DIRECT_BINDING_NRC_COUNTERS                                     106
 #define INTEGRATE_DIRECT_BINDING_NRC_TRAINING_QUERY_RESERVOIR                     107
 #define INTEGRATE_DIRECT_BINDING_PRIMITIVE_ID_PREFIX_SUM                          108
+#define INTEGRATE_DIRECT_BINDING_COMPACTED_PIXEL_INDICES                          109
+#define INTEGRATE_DIRECT_BINDING_TILE_ACTIVE_COUNTS                               110
+#define INTEGRATE_DIRECT_BINDING_SECONDARY_LINEAR_VIEW_Z                          111
+#define INTEGRATE_DIRECT_BINDING_OPTICAL_EMISSIVE_DIFFUSE                         112
 
 // Aliased Inputs/Outputs
 
