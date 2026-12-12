@@ -9,7 +9,7 @@ import org.edtp.kavora.terrain.VanillaSectionBuilds;
 import org.edtp.kavora.terrain.capture.BlockDataQueue;
 import org.edtp.kavora.terrain.capture.BlockQuadEmitter;
 import org.edtp.kavora.terrain.capture.SectionBlockData;
-import org.edtp.kavora.terrain.ChunkManager;
+import org.edtp.kavora.terrain.capture.SectionMeshData;
 import org.edtp.kavora.texture.BlockTextureManager;
 import org.edtp.kavora.compat.sodium.mixin.SodiumWorldRendererAccessor;
 import org.edtp.kavora.compat.sodium.mixin.SodiumSectionManagerAccessor;
@@ -142,31 +142,27 @@ public final class SodiumCapture {
     public static void accepted(RenderSection section, ChunkBuildOutput output) {
         BUILT.add(section.getPosition().asLong());
         var capturedOutput = (SodiumCaptureOutput) output;
+        var manager = KavoraMod.isRemixWorldRendering() ? KavoraMod.renderer.getChunkManager() : null;
         ((SodiumRasterSection) section).kavora$setRasterUploadOmitted(
-                capturedOutput.kavora$wasCaptured() && KavoraMod.isRemixWorldRendering());
+                capturedOutput.kavora$wasCaptured() && manager != null);
         var capture = capturedOutput.kavora$takeCapture();
-        if (capture != null) {
-            if (KavoraMod.isRtxEnabled()) BlockDataQueue.enqueue(capture.data(), capture.capture());
-            else if (capture.data().meshData() != null) capture.data().meshData().release();
-        } else if (KavoraMod.isRtxEnabled() && output.info == net.caffeinemc.mods.sodium.client.render.chunk.data.BuiltSectionInfo.EMPTY) {
-            var pos = section.getPosition();
-            BlockDataQueue.enqueue(new SectionBlockData(pos, new org.edtp.kavora.terrain.capture.SectionMeshData(List.of()), List.of(), -1L, -1L, -1L, -1L, -1L, -1L,
-                    new long[64]), BlockDataQueue.beginCapture(pos.x(), pos.z()));
+        if (manager == null) {
+            if (capture != null && capture.data().meshData() != null) capture.data().meshData().release();
+            return;
         }
+        if (capture == null) {
+            if (output.info != net.caffeinemc.mods.sodium.client.render.chunk.data.BuiltSectionInfo.EMPTY) return;
+            var pos = section.getPosition();
+            var empty = new SectionBlockData(pos, new SectionMeshData(List.of()), List.of(),
+                    -1L, -1L, -1L, -1L, -1L, -1L, new long[64]);
+            capture = new BlockDataQueue.QueuedCapture(empty, BlockDataQueue.beginCapture(pos.x(), pos.z()));
+        }
+        manager.acceptCapture(capture);
     }
 
     public static void reset() { BUILT.clear(); }
     public static void removed(int x, int y, int z) { BUILT.remove(SectionPos.asLong(x, y, z)); }
     public static LongSet builtSections() { return new LongOpenHashSet(BUILT); }
-
-    public static boolean scheduleRebuild(int x, int y, int z) {
-        var renderer = SodiumWorldRenderer.instanceNullable();
-        if (renderer == null) return false;
-        var manager = ((SodiumWorldRendererAccessor) renderer).kavora$sectionManager();
-        if (manager == null || ((SodiumSectionManagerAccessor) manager).kavora$sections().getCurrent(x, y, z) == null) return false;
-        renderer.scheduleRebuildForChunk(x, y, z, false);
-        return true;
-    }
 
     public static LongSet queueSections(LongSet requested) {
         var client = Minecraft.getInstance();

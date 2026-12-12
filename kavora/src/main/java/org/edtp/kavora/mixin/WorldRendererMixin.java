@@ -58,11 +58,6 @@ public abstract class WorldRendererMixin implements WorldRendererTerrainAccess, 
     }
 
     @Override
-    public void kavora$scheduleResidentSectionRebuild(int cx, int sy, int cz) {
-        org.edtp.kavora.compat.sodium.SodiumCapture.scheduleRebuild(cx, sy, cz);
-    }
-
-    @Override
     public void kavora$onNeighbourColumnInvalidated(int cx, int cz) {
         if (viewArea != null) {
             ((BuiltChunkStorageSectionAccess) viewArea).kavora$clearNeighbourSnapshotBits(cx, cz);

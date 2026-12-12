@@ -755,10 +755,10 @@ Compare `Chunk.Sections`, `Chunk.RetainedPages`, `Chunk.CaptureQueue`, and
 rendering different amounts of world; do not credit missing geometry as a win,
 even when a reporting threshold would allow a small difference.
 
-A capture queue near its pending cap, nonzero `Chunk.CaptureBlocked` or
-`Chunk.CaptureEvicted`, and reduced sections/pages suggest the render-thread
-drain is not keeping up with producers. `BlockDataQueue` owns the cap and its
-`kavora.blockDataQueue.maxPendingItems` override (currently 512 by default).
+`Chunk.CaptureQueue` measures the coalesced batch before adoption. Under
+pressure `Chunk.CaptureDirect` counts results transferred directly to CPU
+terrain state and `Chunk.CaptureCoalesced` counts superseded captures.
+Compare `Chunk.MissingColumns` and `Chunk.ReadyMeshes` to track publication lag.
 Check the per-frame series as well as averages. A change that restores previously
 missing terrain resets absolute frame-time comparability.
 

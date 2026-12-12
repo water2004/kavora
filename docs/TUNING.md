@@ -135,18 +135,14 @@ survives capture.
 
 ### Capture Queues
 
-Vanilla's chunk workers capture section geometry and hand it to the render
-thread through a bounded queue. These bound how much work is in flight and how
-long a worker may wait.
+Sodium owns worker output up to acceptance. These limits control temporary
+storage for accepted geometry and the rate of integrated-server delivery.
 
 | Key | Effect | Owner |
 |---|---|---|
 | `kavora.chunk.sectionBuilders` | Concurrent vanilla section builds. Vanilla allocates one buffer per logical CPU, which floods the frame that a chunk-boundary crossing lands in | `SectionBuildConcurrency` |
 | `kavora.blockDataQueue.maxPendingItems` | Section captures queued for the render thread | `BlockDataQueue` |
 | `kavora.blockDataQueue.maxPendingBytes` | Bytes of queued captures | `BlockDataQueue` |
-| `kavora.blockDataQueue.maxDrainItems` | Captures drained per render-thread pass | `BlockDataQueue` |
-| `kavora.blockDataQueue.maxDrainBytes` | Bytes drained per pass | `BlockDataQueue` |
-| `kavora.blockDataQueue.publishWaitBudgetNs` | Initial worker wait budget before attempting FIFO eviction. In-flight reservations can require additional waits; it is not a total-wait limit | `BlockDataQueue` |
 | `kavora.chunk.localBatchPacing` | Pace the integrated server's chunk delivery while capture is on, spreading chunk-load bursts across frames. Set to false to restore vanilla's single batch per tick | `LocalChunkBatchPacing` |
 | `kavora.chunk.localBatchBudgetMs` | Measured render-thread chunk-apply time, in milliseconds, the paced batch may fill per tick | `LocalChunkBatchPacing` |
 | `kavora.chunk.localBacklogBudgetMs` | Ceiling, in milliseconds, the per-tick budget rises to while a backlog is waiting, so a join burst streams in rather than landing in one frame | `LocalChunkBatchPacing` |
@@ -162,19 +158,13 @@ long a worker may wait.
 | `kavora.logVisibleSet` | Log the size and a position hash of every full visibility walk's result whenever it changes, to compare the port against vanilla over one camera | `ChunkRenderingDataPreparerMixin` |
 | `kavora.joinHold` | Keep vanilla's terrain-download screen up until frame times settle after a world join, with a short bounded hold, so the first-sight mesh, pipeline, and BLAS costs land behind the screen. Set to false to disable the hold | `JoinBurstHold` |
 
-`BlockDataQueue.acquireCapacity` is authoritative for waiting: a worker
-initially waits up to the configured budget (500 ms by default, with a 50 ms
-floor), then attempts FIFO eviction until its capture fits. Capacity held by
-reservations between reserve and enqueue cannot be evicted, so the worker
-rearms another 50 ms wait and retries while the capture remains current.
-The initial budget is not a hard upper bound on total waiting. The render
-thread's synchronous builds never wait because it is the sole consumer.
-
-The defaults bound worker captures to 512 items and 128 MiB. An evicted capture
-that still belongs to a resident section is re-flagged through
-`BuiltChunk.scheduleRebuild`, up to 128 per frame, and contributes to
-`Chunk.CaptureEvicted`. The queue and `ChunkManager` own these limits; consult
-their current constants when interpreting a capture.
+Sodium hands accepted results to Kavora on the render thread. `BlockDataQueue`
+keeps the latest result per section until the scene update, up to 512 sections
+and 128 MiB by default. Unloading a column releases its queued data immediately.
+On overflow the render thread takes ownership in CPU terrain state directly.
+Column builds and native uploads retain their own budgets. `Chunk.CaptureDirect`
+counts direct transfers and `Chunk.CaptureCoalesced` counts superseded results.
+The queue counters measure staged data before the scene update drains it.
 
 ## Terrain Assembly And Publication
 
