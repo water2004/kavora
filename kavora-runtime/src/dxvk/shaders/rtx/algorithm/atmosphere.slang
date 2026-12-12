@@ -268,6 +268,11 @@ public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightV
 
 // The density range owns the quadrature. Checkpoints and cloud composition
 // reuse the same boundaries regardless of the cache's spatial resolution.
+public float fogGridSpacing(float worldToKilometers)
+{
+  return worldToKilometers > 0.0f ? 0.0005f / worldToKilometers : 0.5f;
+}
+
 struct FogTransportGrid
 {
   uint sampleCount;
@@ -279,7 +284,7 @@ struct FogTransportGrid
   {
     range = interval;
     sampleCount = litFog ? 12u : 1u;
-    baseSpacing = worldToKilometers > 0.0f ? 0.0005f / worldToKilometers : 0.5f;
+    baseSpacing = fogGridSpacing(worldToKilometers);
     logStep = log2(1.0f + (range.y - range.x) / baseSpacing) / float(sampleCount);
   }
 
