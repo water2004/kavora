@@ -168,23 +168,32 @@ The queue counters measure staged data before the scene update drains it.
 
 ## Terrain Assembly And Publication
 
-A low-concurrency executor merges section buffers into chunk-column pages; the
-render thread publishes them and retires the pages they replace, both under
-per-frame budgets.
+Workers merge section buffers into column pages, starting with the nearest
+eligible columns. Each scene update publishes completed columns before filling
+vacant worker slots. A slow worker no longer holds up unrelated columns.
+The renderer commits up to eight columns together and can publish more than
+one group per scene update.
+
+The budget follows real scene updates, excluding generated frames. With four
+workers the target rises from eight slots at 60 Hz to 32 at 15 Hz. The upload
+allowance scales from 8 to 32 MiB and the default installation time target from
+2 to 4 ms. A single page can exceed the byte allowance to guarantee progress.
+The settle clock advances by the elapsed number of 60 Hz periods, clamped to
+one to four periods per update. Pauses do not accumulate extra work.
 
 | Key | Effect | Owner |
 |---|---|---|
 | `kavora.chunk.meshBuildThreads` | Threads in the column merge executor | `ChunkManager` |
-| `kavora.chunk.maxPendingBuilds` | Merges outstanding at once | `ChunkManager` |
+| `kavora.chunk.maxPendingBuilds` | Ceiling on outstanding worker merges | `TerrainStreamingBudget` |
 | `kavora.chunk.maxPendingMeshBytes` | Bytes of merged but not yet installed geometry | `ChunkManager` |
-| `kavora.chunk.installBudgetNs` | Render-thread time per frame spent installing columns | `ChunkManager` |
-| `kavora.chunk.maxInstalledColumnsPerFrame` | Columns published per frame | `ChunkManager` |
-| `kavora.chunk.columnStreamSettleFrames` | Frames a column waits for its neighbours before publishing | `ChunkManager` |
-| `kavora.chunk.columnStreamMaxWaitFrames` | Hard cap, in frames, on that wait | `ChunkManager` |
+| `kavora.chunk.installBudgetNs` | Override the adaptive installation time target in ns | `TerrainStreamingBudget` |
+| `kavora.chunk.maxInstalledColumnsPerFrame` | Ceiling on columns published per scene update | `TerrainStreamingBudget` |
+| `kavora.chunk.columnStreamSettleFrames` | Settle periods after the last streamed section before merging | `ChunkManager` |
+| `kavora.chunk.columnStreamMaxWaitFrames` | Maximum settle periods from the first dirty section | `ChunkManager` |
 | `kavora.chunk.maxSectionRemovalsPerFrame` | Deferred section removals per frame | `ChunkManager` |
 | `kavora.chunk.maxSectionRemovalValidationsPerFrame` | Removal checks per frame | `ChunkManager` |
 | `kavora.chunk.maintenanceBudgetNs` | Render-thread time per frame for terrain maintenance | `ChunkManager` |
-| `kavora.chunk.maxColumnUnloadsPerFrame` | Column unloads processed per frame | `ChunkManager` |
+| `kavora.chunk.maxColumnUnloadsPerFrame` | Base native column retirement allowance at 60 Hz, scaled with cadence and backlog | `ChunkManager` |
 | `kavora.chunk.meshPageBytes` | Byte cap on one terrain mesh page | `BlockMeshBuilder` |
 | `kavora.chunk.meshRetireBudgetNs` | Render-thread time per frame spent retiring replaced pages | `TerrainAssetRetirementQueue` |
 | `kavora.chunk.meshRetireSoftCount` | Queued retirements before backpressure starts | `TerrainAssetRetirementQueue` |
@@ -195,9 +204,11 @@ per-frame budgets.
 Retirement has two different gates in `TerrainAssetRetirementQueue`.
 `retirementBackpressured()` is a hysteretic count-or-bytes limit for teardown
 (column unloads, section removals, and zombie audits).
-`retirementBytesBackpressured()` pauses installs only at the hard byte bound,
-currently 512 MiB. Keeping the gates separate prevents retirement of terrain
-behind the camera from starving publication ahead of it.
+On unload, CPU terrain releases its section references immediately. Running
+merges retain their own snapshots. `retirementBytesBackpressured()` pauses new
+merges and installs at the hard byte bound, currently 512 MiB. It includes
+both deferred column removals and pages already in the native retirement queue.
+`Chunk.MeshRetireMB` reports this combined estimate.
 
 Do not add a clock read around each native call inside these wall-clock budgeted
 loops. That overhead consumes the same budget as useful page work and can

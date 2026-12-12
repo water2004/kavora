@@ -45,6 +45,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -93,8 +94,15 @@ public class ChunkManager {
     private final LodTerrainScene lodScene = new LodTerrainScene();
     private final SceneCompletion sceneCompletion;
     private final Predicate<BlockLightKey> ownsBlockLight = this::ownsBlockLight;
-    private final LinkedHashSet<Long> pendingLodRemovals = new LinkedHashSet<>();
-    private final ArrayList<ColumnRenderState> dirtyBuildScratch = new ArrayList<>();
+    private final LinkedHashSet<ColumnRenderState> pendingColumnRemovals = new LinkedHashSet<>();
+    private long pendingRemovalBytes;
+    // Rank again from the current camera each frame. Poll only as many columns
+    // as can actually be submitted, including during a full terrain reload.
+    private final PriorityQueue<ColumnRenderState> dirtyBuildScratch = new PriorityQueue<>(
+            Comparator.comparingLong((ColumnRenderState state) -> state.distanceSq)
+                    .thenComparingInt(state -> state.hasPublishedState ? 1 : 0)
+                    .thenComparingLong(state -> state.dirtySinceTick)
+                    .thenComparingLong(state -> state.key));
 
     private ClientLevel currentWorld;
     /**
@@ -322,23 +330,15 @@ public class ChunkManager {
     private final ExecutorService meshBuildExecutor;
     private MeshInstallCursor activeInstall;
     private final List<MeshInstallCursor> stagedNearInstalls = new ArrayList<>();
-    private boolean nearBatchReady;
-    private long lastNearInstallProgressFrame;
     private volatile int epoch;
     private static final int DEFAULT_MESH_BUILD_THREADS = Math.max(1,
             Math.min(4, Runtime.getRuntime().availableProcessors() / 4));
     private static final int MESH_BUILD_THREADS = Math.max(1,
             Integer.getInteger("kavora.chunk.meshBuildThreads", DEFAULT_MESH_BUILD_THREADS));
-    private static final int MAX_PENDING = Math.max(2, Math.min(16,
-            Integer.getInteger("kavora.chunk.maxPendingBuilds", MESH_BUILD_THREADS * 2)));
+    private final TerrainStreamingBudget streaming = new TerrainStreamingBudget(MESH_BUILD_THREADS);
     private static final long DEFAULT_MAX_PENDING_MESH_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_PENDING_MESH_BYTES = Math.max(64L * 1024L * 1024L,
             Long.getLong("kavora.chunk.maxPendingMeshBytes", DEFAULT_MAX_PENDING_MESH_BYTES));
-    private static final long INSTALL_TIME_BUDGET_NS = Math.max(250_000L,
-            Long.getLong("kavora.chunk.installBudgetNs", 2_000_000L));
-    private static final int MAX_INSTALLED_COLUMNS_PER_FRAME = Math.max(1,
-            Integer.getInteger("kavora.chunk.maxInstalledColumnsPerFrame", MAX_PENDING));
-    private static final int MAX_NEAR_BATCH_COLUMNS = Math.min(MAX_PENDING, MAX_INSTALLED_COLUMNS_PER_FRAME);
     private static final int COLUMN_STREAM_SETTLE_FRAMES = Math.max(0,
             Integer.getInteger("kavora.chunk.columnStreamSettleFrames", 4));
     private static final int COLUMN_STREAM_MAX_WAIT_FRAMES = Math.max(
@@ -366,8 +366,9 @@ public class ChunkManager {
         boolean hasPublishedState;
         boolean urgentBuild;
         boolean pendingRemoval;
-        long dirtySinceFrame = Long.MIN_VALUE;
-        long settleUntilFrame;
+        long distanceSq;
+        long dirtySinceTick = Long.MIN_VALUE;
+        long settleUntilTick;
 
         ColumnRenderState(long key, int cx, int cz) {
             this.key = key;
@@ -376,6 +377,12 @@ public class ChunkManager {
         }
 
         boolean hasGeometry() { return !activePages.isEmpty(); }
+
+        long activeMeshBytes() {
+            long bytes = 0;
+            for (InstalledMeshPage page : activePages) bytes += page.instance.getMesh().estimatedNativeBytes();
+            return bytes;
+        }
     }
 
     private static final class MeshBuildResult {
@@ -471,13 +478,11 @@ public class ChunkManager {
     private int perfBfs = -1;
     private volatile TerrainDiagnostics lastTerrainDiagnostics = TerrainDiagnostics.EMPTY;
 
-    // Chunk-unload callbacks can arrive in a border-sized burst. Ingest all
-    // keys immediately, then perform the destructive column work gradually.
+    // Unload invalidation is immediate. Native retirement is paced separately.
     private final ConcurrentLinkedQueue<Long> chunkUnloadEvents = new ConcurrentLinkedQueue<>();
-    private final LinkedHashSet<Long> pendingColumnUnloads = new LinkedHashSet<>();
     private static final int MAX_COLUMN_UNLOADS_PER_FRAME = Math.max(1,
-            Integer.getInteger("kavora.chunk.maxColumnUnloadsPerFrame", 4));
-    private static final int MAX_COLUMN_UNLOAD_VALIDATIONS_PER_FRAME = 64;
+            Integer.getInteger("kavora.chunk.maxColumnUnloadsPerFrame", 8));
+    private static final int MAX_COLUMN_REMOVALS_PER_FRAME = 64;
     private static final int ZOMBIE_AUDIT_INTERVAL = 600; // frames (~10 s at 60 fps)
     private static final int ZOMBIE_AUDIT_COLUMNS_PER_FRAME = 64;
     private static final int ZOMBIE_AUDIT_REMOVALS_PER_FRAME = 2;
@@ -516,7 +521,7 @@ public class ChunkManager {
         });
 
         LOGGER.info("ChunkManager init (retained chunk columns, {} mesh workers, {} pending builds)",
-                MESH_BUILD_THREADS, MAX_PENDING);
+                MESH_BUILD_THREADS, streaming.maxPending());
     }
 
     public int getLoadedChunkCount() { return terrain.columnCount(); }
@@ -714,8 +719,10 @@ public class ChunkManager {
                         (int) Math.floor(cam.z));
                 syncLightCullDistance();
 
-                long maintenanceDeadline = System.nanoTime() + MAINTENANCE_TIME_BUDGET_NS;
-                drainColumnUnloads(maintenanceDeadline);
+                long startNs = System.nanoTime();
+                streaming.beginFrame(startNs);
+                long maintenanceDeadline = startNs + MAINTENANCE_TIME_BUDGET_NS;
+                ingestColumnUnloads(world);
                 drainSectionRemovals(maintenanceDeadline);
                 drainLightWork(System.nanoTime() + LIGHT_TIME_BUDGET_NS);
                 timer.count(cntCaptureQueue, BlockDataQueue.pendingCount());
@@ -737,7 +744,8 @@ public class ChunkManager {
                 timer.count(cntPendingMeshMB, pendingMeshBytes.get() / (1024 * 1024));
                 timer.count(cntReadyMeshes, countCompletedBuilds());
                 timer.count(cntMeshRetireQueue, retirementQueue.pendingRetirements());
-                timer.count(cntMeshRetireMB, retirementQueue.pendingRetirementBytes() / (1024 * 1024));
+                timer.count(cntMeshRetireMB,
+                        (pendingRemovalBytes + retirementQueue.pendingRetirementBytes()) / (1024 * 1024));
                 timer.count(cntLightOpsPending, pendingLightOps);
                 timer.count(cntLightTasks, lightWorkQueue.size());
                 timer.count(cntLightRebuildsSkipped, SkippedSectionRebuilds.drainLightOnly());
@@ -753,12 +761,13 @@ public class ChunkManager {
                 timer.count(cntSurfaceScansSeeded, SkyLightSurfaceScanPolicy.drainSeeded());
 
                 advanceZombieAudit(maintenanceDeadline);
-                submitDirtyBuilds(tex, pcx, pcz);
-
+                // Reclaim completed slots before filling the workers for the
+                // next scene. Previously a full ready queue cost an idle frame.
                 try (ProfileScope installScope = ProfileScope.begin("installReadyMeshes")) {
-                    installReadyMeshes(api);
+                    installReadyMeshes(api, System.nanoTime() + streaming.installNs());
                 }
-                drainLodRemovals();
+                submitDirtyBuilds(tex, pcx, pcz);
+                drainColumnRemovals(System.nanoTime() + MAINTENANCE_TIME_BUDGET_NS);
                 lodScene.flushCoverage();
                 timer.count(cntLodVisibilityMutations, lodScene.visibilityMutations());
 
@@ -796,62 +805,14 @@ public class ChunkManager {
     private void ingestColumnUnloads(ClientLevel world) {
         Long key;
         while ((key = chunkUnloadEvents.poll()) != null) {
-            // Cancel light tasks at ingestion, not when the entry reaches the
-            // per-frame validation window: under flight-scale unload backlogs
-            // an entry can wait minutes, and its retained light ops would latch
-            // light backpressure across the whole pipeline in the meantime.
-            // A column leaving through this set needs no second cancellation:
-            // a task is only created for a live chunk, and applyCapture
-            // removes the column from pendingColumnUnloads before creating
-            // one. Columns that vanish without an event are the zombie
-            // audit's to cancel.
-            if (pendingColumnUnloads.add(key)) {
-                cancelLightTasksForColumn(world, (int) (key >> 32), (int) (long) key);
-            }
-        }
-    }
-
-    private void drainColumnUnloads(long deadline) {
-        ingestColumnUnloads(currentWorld);
-        int removed = 0;
-        int examined = 0;
-        int unloadBudget = columnUnloadBudget();
-        Iterator<Long> iterator = pendingColumnUnloads.iterator();
-        while (iterator.hasNext() && examined < MAX_COLUMN_UNLOAD_VALIDATIONS_PER_FRAME) {
-            if (examined > 0 && System.nanoTime() >= deadline) return;
-            long chunkKey = iterator.next();
-            examined++;
-
-            int cx = (int) (chunkKey >> 32);
-            int cz = (int) chunkKey;
-            LevelChunk liveChunk = currentWorld == null
-                    ? null
-                    : currentWorld.getChunkSource().getChunk(cx, cz, false);
-            if (liveChunk != null) {
-                iterator.remove();
-                continue;
-            }
-            if (retirementQueue.retirementBackpressured()
-                    || removed >= unloadBudget) {
-                continue;
-            }
-
-            iterator.remove();
+            int cx = (int) (key >> 32);
+            int cz = (int) (long) key;
+            if (terrain.findColumn(cx, cz) == null) continue;
+            // Drop CPU ownership now, even when the GPU retirement queue is
+            // full. A running merge holds its own references to the snapshots.
+            cancelLightTasksForColumn(world, cx, cz);
             removeColumnDeferred(cx, cz);
-            removed++;
         }
-    }
-
-    /**
-     * Column removals allowed this frame. The configured value is the
-     * steady-state pace and is always honored; on top of it the budget ramps
-     * with the unload backlog, one per 64 pending columns up to half the
-     * validation window, so flight-speed unloading cannot outrun the
-     * incremental path and strand thousands of columns for the zombie audit.
-     */
-    private int columnUnloadBudget() {
-        return MAX_COLUMN_UNLOADS_PER_FRAME + Math.min(
-                MAX_COLUMN_UNLOAD_VALIDATIONS_PER_FRAME / 2, pendingColumnUnloads.size() / 64);
     }
 
     private void drainSectionRemovals(long deadline) {
@@ -933,7 +894,6 @@ public class ChunkManager {
             releaseMeshData(cap);
             return false;
         }
-        if (!pendingColumnUnloads.isEmpty()) pendingColumnUnloads.remove(packChunkKey(cx, cz));
 
         TerrainState.SectionEntry newEntry = terrain.addSection(cx, sy, cz, hashCapture(cap), cap.meshData(),
                 cap.topFaceMask(), cap.bottomFaceMask(),
@@ -1069,22 +1029,36 @@ public class ChunkManager {
     private void removeRenderColumn(int cx, int cz) {
         long key = packChunkKey(cx, cz);
         ColumnRenderState state = renderColumns.get(key);
-        if (state == null) return;
-        if (lodScene.isActive()) {
-            state.pendingRemoval = true;
-            pendingLodRemovals.add(key);
+        if (state == null || state.pendingRemoval) return;
+        if (!state.hasPublishedState && !state.hasGeometry()) {
+            // Nothing native to retire. Removing the owner also invalidates a
+            // late merge even if the same coordinates reload this frame.
+            renderColumns.remove(key);
             return;
         }
-        retireRenderColumn(state);
+        state.generation++;
+        state.dirtyMask = 0;
+        clearDirtyTimingIfClean(state);
+        state.pendingRemoval = true;
+        pendingColumnRemovals.add(state);
+        // Until cancelled or retired no build can mutate these pages. Include
+        // them in the byte gate even while the retirement queue is throttled.
+        pendingRemovalBytes += state.activeMeshBytes();
     }
 
-    private void drainLodRemovals() {
-        var iterator = pendingLodRemovals.iterator();
-        int count = 0;
-        while (iterator.hasNext() && count++ < MAX_COLUMN_UNLOADS_PER_FRAME) {
-            long key = iterator.next();
-            ColumnRenderState state = renderColumns.get(key);
-            if (state == null || !state.pendingRemoval) { iterator.remove(); continue; }
+    private void drainColumnRemovals(long deadline) {
+        if (pendingColumnRemovals.isEmpty()) return;
+        // A border crossing can retire a whole row of columns. Spread native
+        // mutations across frames and let the byte-pressure gate take priority.
+        int limit = Math.min(MAX_COLUMN_REMOVALS_PER_FRAME,
+                streaming.unloadColumns(Math.min(MAX_COLUMN_UNLOADS_PER_FRAME, MAX_COLUMN_REMOVALS_PER_FRAME))
+                        + pendingColumnRemovals.size() / 64);
+        var iterator = pendingColumnRemovals.iterator();
+        for (int count = 0; count < limit && iterator.hasNext(); count++) {
+            if (retirementQueue.retirementBackpressured()) break;
+            if (count != 0 && System.nanoTime() >= deadline) break;
+            ColumnRenderState state = iterator.next();
+            pendingRemovalBytes -= state.activeMeshBytes();
             retireRenderColumn(state);
             iterator.remove();
         }
@@ -1152,7 +1126,11 @@ public class ChunkManager {
         ColumnRenderState state = renderColumns.get(key);
         if (state != null && state.pendingRemoval) {
             state.pendingRemoval = false;
-            pendingLodRemovals.remove(key);
+            pendingColumnRemovals.remove(state);
+            pendingRemovalBytes -= state.activeMeshBytes();
+            // Reuse the last published pages until the new incarnation is
+            // ready. Diff every category, including ones absent on reload.
+            categoryMask = BlockMeshBuilder.ALL_CATEGORY_MASK;
         }
         if (state == null) {
             state = new ColumnRenderState(key, cx, cz);
@@ -1165,41 +1143,33 @@ public class ChunkManager {
             return state;
         }
         state.generation++;
-        if (state.dirtyMask == 0) state.dirtySinceFrame = terrainFrame;
+        if (state.dirtyMask == 0) state.dirtySinceTick = streaming.settleTick();
         state.dirtyMask |= categoryMask;
         if (immediate && state.hasPublishedState) {
             state.urgentBuild = true;
-            state.settleUntilFrame = terrainFrame;
+            state.settleUntilTick = streaming.settleTick();
         } else if (!state.urgentBuild) {
-            state.settleUntilFrame = terrainFrame + COLUMN_STREAM_SETTLE_FRAMES;
+            state.settleUntilTick = streaming.settleTick() + COLUMN_STREAM_SETTLE_FRAMES;
         }
         return state;
     }
 
     private void submitDirtyBuilds(BlockTextureManager textures, int playerCx, int playerCz) {
         dirtyBuildScratch.clear();
+        int free = streaming.buildSlots() - pendingResults.get();
+        if (free <= 0 || retirementQueue.retirementBytesBackpressured(pendingRemovalBytes)) return;
+        long tick = streaming.settleTick();
         for (ColumnRenderState state : renderColumns.values()) {
-            boolean streamSettled = terrainFrame >= state.settleUntilFrame;
-            boolean maxWaitElapsed = state.dirtySinceFrame != Long.MIN_VALUE
-                    && terrainFrame - state.dirtySinceFrame >= COLUMN_STREAM_MAX_WAIT_FRAMES;
-            if (state.dirtyMask != 0 && !state.buildInFlight
-                    && (state.urgentBuild || streamSettled || maxWaitElapsed)) {
-                dirtyBuildScratch.add(state);
-            }
+            if (state.dirtyMask == 0 || state.buildInFlight || state.pendingRemoval) continue;
+            if (!state.urgentBuild && tick < state.settleUntilTick
+                    && tick - state.dirtySinceTick < COLUMN_STREAM_MAX_WAIT_FRAMES) continue;
+            state.distanceSq = columnDistanceSq(state, playerCx, playerCz);
+            dirtyBuildScratch.add(state);
         }
-        dirtyBuildScratch.sort((left, right) -> {
-            if (left.hasPublishedState != right.hasPublishedState) {
-                return left.hasPublishedState ? 1 : -1;
-            }
-            int distanceOrder = Long.compare(
-                    columnDistanceSq(left, playerCx, playerCz),
-                    columnDistanceSq(right, playerCx, playerCz));
-            return distanceOrder != 0 ? distanceOrder : Long.compare(left.key, right.key);
-        });
 
         int currentEpoch = epoch;
-        for (ColumnRenderState state : dirtyBuildScratch) {
-            if (pendingResults.get() >= MAX_PENDING) break;
+        while (free > 0 && !dirtyBuildScratch.isEmpty()) {
+            ColumnRenderState state = dirtyBuildScratch.remove();
             TerrainState.ChunkColumn column = terrain.findColumn(state.cx, state.cz);
             if (column == null || column.isEmpty()) continue;
 
@@ -1229,7 +1199,9 @@ public class ChunkManager {
             long currentPendingBytes = pendingMeshBytes.get();
             if (currentPendingBytes > 0
                     && estimatedBytes > MAX_PENDING_MESH_BYTES - currentPendingBytes) {
-                continue;
+                // Leave room for the nearest column as current merges retire.
+                // Scanning and snapshotting the entire backlog here starves it.
+                break;
             }
 
             int generation = state.generation;
@@ -1247,6 +1219,7 @@ public class ChunkManager {
             clearDirtyTimingIfClean(state);
             state.buildInFlight = true;
             pendingResults.incrementAndGet();
+            free--;
             pendingMeshBytes.addAndGet(estimatedBytes);
             try {
                 readyQueue.add(result);
@@ -1296,32 +1269,31 @@ public class ChunkManager {
         return null;
     }
 
-    private void installReadyMeshes(RemixAPI api) {
-        installReadyMeshes(api, System.nanoTime() + INSTALL_TIME_BUDGET_NS);
-    }
-
     private void installReadyMeshes(RemixAPI api, long deadline) {
         var iterator = stagedNearInstalls.iterator();
         while (iterator.hasNext()) {
             MeshInstallCursor cursor = iterator.next();
             if (!cursor.abortRequested && !cursor.failed && !isStale(cursor.result)) continue;
-            nearBatchReady = false;
             abortInstall(cursor);
             iterator.remove();
         }
-        if (nearBatchReady) {
+        int remaining = streaming.installColumns();
+        if (!stagedNearInstalls.isEmpty()) {
+            remaining -= stagedNearInstalls.size();
             publishStagedNearBatch(api);
-            return;
+            if (remaining <= 0 || System.nanoTime() >= deadline) return;
         }
-        while (stagedNearInstalls.size() < MAX_NEAR_BATCH_COLUMNS) {
+        // Small transactions keep the visibility change and rollback bounded.
+        // A slow frame can publish several groups under the same deadline.
+        while (remaining > 0) {
             if (activeInstall == null) {
-                if (retirementQueue.retirementBytesBackpressured()) break;
+                if (retirementQueue.retirementBytesBackpressured(pendingRemovalBytes)) break;
                 activeInstall = pollInstallCursor();
                 if (activeInstall == null) break;
             }
             MeshInstallCursor cursor = activeInstall;
             if (cursor.nextActivation != 0) {
-                rollbackActiveInstallPages(api);
+                rollbackActiveInstallPages(api, deadline);
                 if (cursor.nextActivation != 0 && !cursor.rollbackFailed) return;
             }
             if (cursor.abortRequested || cursor.failed || cursor.rollbackFailed || isStale(cursor.result)) {
@@ -1331,6 +1303,7 @@ public class ChunkManager {
             }
             boolean attempted = false;
             if (!cursor.staged) {
+                if (!canUploadNextPage(cursor)) break;
                 attempted = installNextPage(cursor, api);
                 if (!cursor.failed && cursor.nextPage >= cursor.result.pages().length) stageHiddenPages(cursor);
             }
@@ -1341,22 +1314,34 @@ public class ChunkManager {
             if (cursor.staged) {
                 stagedNearInstalls.add(cursor);
                 activeInstall = null;
-                lastNearInstallProgressFrame = terrainFrame;
+                remaining--;
             }
-            if (attempted) lastNearInstallProgressFrame = terrainFrame;
             if (attempted && System.nanoTime() >= deadline) break;
+            if (stagedNearInstalls.size() >= streaming.batchSize()) {
+                publishStagedNearBatch(api);
+                if (System.nanoTime() >= deadline) return;
+            }
         }
+        // No completed column depends on an unrelated worker or a partial
+        // column. Only defer activation if the native time budget ran out.
         if (stagedNearInstalls.isEmpty()) return;
-        boolean complete = activeInstall == null && pendingResults.get() == 0;
-        if (stagedNearInstalls.size() < MAX_NEAR_BATCH_COLUMNS && !complete && terrainFrame - lastNearInstallProgressFrame < 2) return;
-        nearBatchReady = true;
         if (System.nanoTime() < deadline) publishStagedNearBatch(api);
+    }
+
+    private boolean canUploadNextPage(MeshInstallCursor cursor) {
+        long used = nativeCallStats.installBytes();
+        if (used == 0) return true; // Always admit one oversized page.
+        var pages = cursor.result.pages();
+        for (int i = cursor.nextPage; i < pages.length; i++) {
+            if (pages[i] != null) return pages[i].estimatedNativeBytes() <= streaming.uploadBytes() - used;
+        }
+        return true;
     }
 
     private void publishStagedNearBatch(RemixAPI api) {
         activateNearBatch(api);
         for (MeshInstallCursor cursor : stagedNearInstalls) finishInstall(cursor);
-        stagedNearInstalls.clear(); nearBatchReady = false;
+        stagedNearInstalls.clear();
     }
 
     private void activateNearBatch(RemixAPI api) {
@@ -1478,11 +1463,10 @@ public class ChunkManager {
         return true;
     }
 
-    private void rollbackActiveInstallPages(RemixAPI api) {
+    private void rollbackActiveInstallPages(RemixAPI api, long deadline) {
         MeshInstallCursor cursor = activeInstall;
         if (cursor == null || !cursor.staged || cursor.nextActivation == 0) return;
 
-        long deadline = System.nanoTime() + INSTALL_TIME_BUDGET_NS;
         while (rollbackNextActiveInstallPage(cursor, api)) {
             if (cursor.rollbackFailed || System.nanoTime() >= deadline) return;
         }
@@ -1528,29 +1512,30 @@ public class ChunkManager {
         ColumnRenderState owner = result.owner();
         if (result.epoch() != epoch || renderColumns.get(owner.key) != owner) return;
         owner.buildInFlight = false;
+        if (owner.pendingRemoval) return;
         if (urgent) {
             markBuildRetry(owner, result.categoryMask());
             return;
         }
         if (owner.dirtyMask == 0) {
-            owner.dirtySinceFrame = terrainFrame;
-            owner.settleUntilFrame = terrainFrame + COLUMN_STREAM_SETTLE_FRAMES;
+            owner.dirtySinceTick = streaming.settleTick();
+            owner.settleUntilTick = streaming.settleTick() + COLUMN_STREAM_SETTLE_FRAMES;
         }
         owner.dirtyMask |= result.categoryMask();
     }
 
     private void markBuildRetry(ColumnRenderState state, int categoryMask) {
-        if (state.dirtyMask == 0) state.dirtySinceFrame = terrainFrame;
+        if (state.dirtyMask == 0) state.dirtySinceTick = streaming.settleTick();
         state.dirtyMask |= categoryMask;
         state.urgentBuild = true;
-        state.settleUntilFrame = terrainFrame;
+        state.settleUntilTick = streaming.settleTick();
     }
 
     private static void clearDirtyTimingIfClean(ColumnRenderState state) {
         if (state.dirtyMask != 0) return;
         state.urgentBuild = false;
-        state.dirtySinceFrame = Long.MIN_VALUE;
-        state.settleUntilFrame = 0;
+        state.dirtySinceTick = Long.MIN_VALUE;
+        state.settleUntilTick = 0;
     }
 
     private boolean isStale(MeshBuildResult result) {
@@ -1569,7 +1554,7 @@ public class ChunkManager {
     }
 
     private int countCompletedBuilds() {
-        int count = stagedNearInstalls.size();
+        int count = stagedNearInstalls.size() + (activeInstall == null ? 0 : 1);
         for (MeshBuildResult result : readyQueue) {
             if (result.complete()) count++;
         }
@@ -1799,7 +1784,7 @@ public class ChunkManager {
                     instance.hideFromScene(api);
                 }
             }
-            rollbackActiveInstallPages(api);
+            rollbackActiveInstallPages(api, System.nanoTime() + streaming.installNs());
             // Instance handles are now inactive. The next draw must resubmit them all.
             retainedInstancesHidden = true;
         }
@@ -1849,10 +1834,11 @@ public class ChunkManager {
 
     public void clear() {
         lodScene.clear();
-        pendingLodRemovals.clear();
+        pendingColumnRemovals.clear();
+        pendingRemovalBytes = 0;
         epoch++;
         for (MeshInstallCursor cursor : stagedNearInstalls) abortInstall(cursor);
-        stagedNearInstalls.clear(); nearBatchReady = false;
+        stagedNearInstalls.clear();
         if (activeInstall != null) {
             abortInstall(activeInstall);
             activeInstall = null;
@@ -1893,9 +1879,9 @@ public class ChunkManager {
         BlockDataQueue.clear();
         SectionLeftRenderSetQueue.clear();
         chunkUnloadEvents.clear();
-        pendingColumnUnloads.clear();
         framesSinceAudit = 0;
         terrainFrame = 0;
+        streaming.reset();
         zombieAuditColumns = null;
         zombieAuditCursor = 0;
         zombieAuditRemoved = 0;

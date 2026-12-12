@@ -107,8 +107,8 @@ public final class TerrainAssetRetirementQueue {
      * Byte-only gate for new terrain installs. Item counts never pause
      * presentation; only genuine native memory pressure does.
      */
-    public boolean retirementBytesBackpressured() {
-        return retiredMeshBytes >= RETIRE_HARD_BYTES;
+    public boolean retirementBytesBackpressured(long deferredBytes) {
+        return retiredMeshBytes >= RETIRE_HARD_BYTES - deferredBytes;
     }
 
     /** Hysteretic signal for pausing producers while native retirement catches up. */

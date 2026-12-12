@@ -83,21 +83,23 @@ class TerrainAssetRetirementQueueTest {
         TerrainAssetRetirementQueue queue = new TerrainAssetRetirementQueue(() -> 0L, new TerrainNativeCallStats());
         for (int i = 0; i < 512; i++) queue.retire(oneQuadMesh());
         assertTrue(queue.retirementBackpressured());
-        assertFalse(queue.retirementBytesBackpressured(),
+        assertFalse(queue.retirementBytesBackpressured(0),
                 "Item counts alone must never pause installs");
         queue.clear();
 
         queue.retire(meshOfBytes(256L * MIB));
         assertTrue(queue.retirementBackpressured());
-        assertFalse(queue.retirementBytesBackpressured());
+        assertFalse(queue.retirementBytesBackpressured(0));
+        assertTrue(queue.retirementBytesBackpressured(256L * MIB),
+                "Deferred column removals count before they reach the native queue");
 
         queue.retire(meshOfBytes(256L * MIB));
-        assertTrue(queue.retirementBytesBackpressured());
+        assertTrue(queue.retirementBytesBackpressured(0));
 
         queue.drainFrame();
         queue.drainFrame();
         assertEquals(1, queue.pendingRetirements());
-        assertFalse(queue.retirementBytesBackpressured());
+        assertFalse(queue.retirementBytesBackpressured(0));
         assertTrue(queue.retirementBackpressured(), "Producer hysteresis is unchanged");
 
         queue.drainFrame();

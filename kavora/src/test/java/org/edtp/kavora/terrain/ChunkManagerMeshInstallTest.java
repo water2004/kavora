@@ -4,6 +4,8 @@
  */
 package org.edtp.kavora.terrain;
 
+import org.edtp.kavora.terrain.capture.SectionMeshData;
+import org.edtp.kavora.texture.BlockTextureManager;
 import org.edtp.kavora.sdk.InstanceCategoryBit;
 import org.edtp.kavora.sdk.RemixAPI;
 import org.edtp.kavora.asset.KavoraInstance;
@@ -26,6 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.edtp.kavora.terrain.TerrainAssetRetirementQueue;
 import org.edtp.kavora.terrain.TerrainState;
@@ -60,7 +64,6 @@ class ChunkManagerMeshInstallTest {
 
             assertFalse(booleanField(first, "hasPublishedState"));
             assertFalse(booleanField(second, "hasPublishedState"));
-            assertTrue(booleanField(manager, "nearBatchReady"));
             assertEquals(2, pages(manager, "stagedNearInstalls").size());
 
             invoke(manager, "installReadyMeshes",
@@ -303,20 +306,148 @@ class ChunkManagerMeshInstallTest {
     }
 
     @Test
+    void completeColumnDoesNotWaitForAnUnrelatedWorker() throws Exception {
+        ChunkManager manager = new ChunkManager(null, null);
+        Object slow = null;
+        try {
+            readyEmptyColumn(manager, 3, 0);
+            slow = queue(manager, "readyQueue").element();
+            set(slow, "complete", false);
+            Object ready = readyEmptyColumn(manager, 1, 0);
+            invoke(manager, "installReadyMeshes", new Class<?>[]{RemixAPI.class, long.class},
+                    null, Long.MAX_VALUE);
+            assertTrue(booleanField(ready, "hasPublishedState"));
+            assertEquals(1, atomicInteger(manager, "pendingResults").get());
+        } finally {
+            if (slow != null) set(slow, "complete", true);
+            manager.destroy();
+        }
+    }
+
+    @Test
+    void deferredActivationSharesTheNextFramesColumnBudget() throws Exception {
+        ChunkManager manager = new ChunkManager(null, null);
+        try {
+            var budget = (TerrainStreamingBudget) field(manager, "streaming");
+            readyEmptyColumn(manager, 0, 0);
+            readyEmptyColumn(manager, -1, 0);
+            invoke(manager, "installReadyMeshes", new Class<?>[]{RemixAPI.class, long.class},
+                    null, Long.MIN_VALUE);
+            // Invalidating one deferred column must not delay its surviving
+            // neighbour or make that neighbour invisible to the frame cap.
+            invoke(manager, "removeColumnDeferred", new Class<?>[]{int.class, int.class}, -1, 0);
+            for (int i = 1; i <= budget.installColumns(); i++) readyEmptyColumn(manager, i, 0);
+            invoke(manager, "installReadyMeshes", new Class<?>[]{RemixAPI.class, long.class},
+                    null, Long.MAX_VALUE);
+            assertEquals(1, atomicInteger(manager, "pendingResults").get());
+            assertTrue(pages(manager, "stagedNearInstalls").isEmpty());
+        } finally { manager.destroy(); }
+    }
+
+    @Test
+    void slowFramesPublishMultipleBoundedTransactions() throws Exception {
+        ChunkManager manager = new ChunkManager(null, null);
+        try {
+            var budget = (TerrainStreamingBudget) field(manager, "streaming");
+            budget.beginFrame(0);
+            budget.beginFrame(4 * TerrainStreamingBudget.PERIOD_NS);
+            int count = budget.installColumns();
+            assertTrue(count > budget.batchSize());
+            for (int i = 0; i < count; i++) readyEmptyColumn(manager, i, -1);
+            invoke(manager, "installReadyMeshes", new Class<?>[]{RemixAPI.class, long.class},
+                    null, Long.MAX_VALUE);
+            assertEquals(0, atomicInteger(manager, "pendingResults").get());
+            assertTrue(pages(manager, "stagedNearInstalls").isEmpty());
+            assertEquals(0, atomicLong(manager, "pendingMeshBytes").get());
+        } finally { manager.destroy(); }
+    }
+
+    @Test
+    void newlyAvailableSlotsServeCurrentCameraBeforeDistantColumns() throws Exception {
+        ChunkManager manager = new ChunkManager(null, null);
+        try {
+            var budget = (TerrainStreamingBudget) field(manager, "streaming");
+            budget.beginFrame(0);
+            int slots = budget.buildSlots();
+            for (int i = 0; i <= slots; i++) {
+                terrain(manager).addSection(i, 0, -2, 1, "live");
+                markColumnDirty(manager, i, -2, 1 << ChunkManager.CAT_SOLID);
+            }
+            for (int i = 1; i <= 4; i++) budget.beginFrame(i * TerrainStreamingBudget.PERIOD_NS);
+            invoke(manager, "submitDirtyBuilds",
+                    new Class<?>[]{BlockTextureManager.class, int.class, int.class}, null, slots, -2);
+            int expectedX = slots;
+            for (Object result : queue(manager, "readyQueue")) {
+                assertEquals(expectedX--, intField(field(result, "owner"), "cx"));
+            }
+            assertEquals(0, expectedX);
+        } finally { manager.destroy(); }
+    }
+
+    @Test
+    void unloadReleasesCpuMeshAndInvalidatesMergeBeforeNativeRetirement() throws Exception {
+        ChunkManager manager = new ChunkManager(null, null);
+        try {
+            var old = new SectionMeshData(List.of());
+            terrain(manager).addSection(2, 1, -4, 1, old);
+            var owner = markColumnDirty(manager, 2, -4, 1 << ChunkManager.CAT_SOLID);
+            set(owner, "hasPublishedState", true);
+            var oldResult = newResult(owner, intField(owner, "generation"), 1,
+                    new int[ChunkManager.CAT_COUNT], intField(manager, "epoch"), 0);
+            assertFalse(isStale(manager, oldResult));
+            invoke(manager, "removeColumnDeferred", new Class<?>[]{int.class, int.class}, 2, -4);
+            assertNull(terrain(manager).findColumn(2, -4));
+            assertThrows(IllegalStateException.class, old::surfaces);
+            assertTrue(booleanField(owner, "pendingRemoval"));
+            terrain(manager).addSection(2, 1, -4, 2, "reloaded");
+            var reload = markColumnDirty(manager, 2, -4, 1 << ChunkManager.CAT_CUTOUT);
+            assertTrue(isStale(manager, oldResult));
+            assertFalse(booleanField(reload, "pendingRemoval"));
+            assertEquals(BlockMeshBuilder.ALL_CATEGORY_MASK, intField(reload, "dirtyMask"));
+        } finally { manager.destroy(); }
+    }
+
+    @Test
+    void pendingRemovalIsCountedOnceAcrossCancellationAndRetirement() throws Exception {
+        ChunkManager manager = new ChunkManager(null, null);
+        try {
+            var owner = markColumnDirty(manager, 3, 4, 1 << ChunkManager.CAT_SOLID);
+            var page = new KavoraInstance(new KavoraMesh(new KavoraMeshSurface[0]) {
+                @Override public long estimatedNativeBytes() { return 4096; }
+            });
+            pages(owner, "activePages").add(newInstalledPage(page, ChunkManager.CAT_SOLID, 0));
+            set(manager, "retainedPageCount", 1);
+            for (int i = 0; i < 2; i++) {
+                invoke(manager, "removeColumnDeferred", new Class<?>[]{int.class, int.class}, 3, 4);
+                assertEquals(4096, longField(manager, "pendingRemovalBytes"));
+            }
+            markColumnDirty(manager, 3, 4, 1 << ChunkManager.CAT_SOLID);
+            assertEquals(0, longField(manager, "pendingRemovalBytes"));
+            invoke(manager, "removeColumnDeferred", new Class<?>[]{int.class, int.class}, 3, 4);
+            invoke(manager, "drainColumnRemovals", new Class<?>[]{long.class}, Long.MAX_VALUE);
+            assertEquals(0, longField(manager, "pendingRemovalBytes"));
+            var queue = (TerrainAssetRetirementQueue) field(manager, "retirementQueue");
+            assertEquals(4096, queue.pendingRetirementBytes());
+            assertEquals(0, intField(manager, "retainedPageCount"));
+        } finally { manager.destroy(); }
+    }
+
+    @Test
     void freshSectionStreamingSettlesWhileReplacementBuildsImmediately() throws Exception {
         ChunkManager manager = new ChunkManager(null, null);
         try {
-            set(manager, "terrainFrame", 100L);
+            var budget = (TerrainStreamingBudget) field(manager, "streaming");
+            budget.beginFrame(0);
             Object owner = markColumnDirty(manager, 4, -6, 1 << ChunkManager.CAT_SOLID);
 
             assertFalse(booleanField(owner, "urgentBuild"));
-            assertEquals(100L, longField(owner, "dirtySinceFrame"));
-            assertEquals(104L, longField(owner, "settleUntilFrame"));
+            assertEquals(1L, longField(owner, "dirtySinceTick"));
+            assertEquals(5L, longField(owner, "settleUntilTick"));
 
-            set(manager, "terrainFrame", 102L);
+            budget.beginFrame(2 * TerrainStreamingBudget.PERIOD_NS);
             markColumnDirty(manager, 4, -6, 1 << ChunkManager.CAT_CUTOUT);
-            assertEquals(100L, longField(owner, "dirtySinceFrame"));
-            assertEquals(106L, longField(owner, "settleUntilFrame"),
+            assertEquals(1L, longField(owner, "dirtySinceTick"));
+            assertEquals(7L, longField(owner, "settleUntilTick"),
                     "Each fresh streamed section extends the short coalescing window");
 
             invoke(manager, "markColumnDirty",
@@ -324,15 +455,15 @@ class ChunkManagerMeshInstallTest {
                     4, -6, 1 << ChunkManager.CAT_OVERLAY, true);
             assertFalse(booleanField(owner, "urgentBuild"),
                     "Repeated captures of an unpublished column must keep settling");
-            assertEquals(106L, longField(owner, "settleUntilFrame"));
+            assertEquals(7L, longField(owner, "settleUntilTick"));
 
             set(owner, "hasPublishedState", true);
-            set(manager, "terrainFrame", 103L);
+            budget.beginFrame(3 * TerrainStreamingBudget.PERIOD_NS);
             invoke(manager, "markColumnDirty",
                     new Class<?>[]{int.class, int.class, int.class, boolean.class},
                     4, -6, 1 << ChunkManager.CAT_OVERLAY, true);
             assertTrue(booleanField(owner, "urgentBuild"));
-            assertEquals(103L, longField(owner, "settleUntilFrame"),
+            assertEquals(4L, longField(owner, "settleUntilTick"),
                     "A replacement must bypass stream settling");
         } finally {
             manager.destroy();
@@ -393,7 +524,7 @@ class ChunkManagerMeshInstallTest {
                 cx, cz, categoryMask, false);
     }
 
-    private static Object newInstalledPage(TrackingInstance instance, int category,
+    private static Object newInstalledPage(KavoraInstance instance, int category,
                                            int categoryFlags) throws Exception {
         Class<?> pageType = nested("InstalledMeshPage");
         Constructor<?> constructor = pageType.getDeclaredConstructor(
