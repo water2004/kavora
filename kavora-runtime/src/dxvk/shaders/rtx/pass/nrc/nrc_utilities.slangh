@@ -115,16 +115,10 @@ u16vec2 calculateUpdatePixelCoordinateFromCombinedCoordinate(
   u16vec2 combinedPixelCoordinate,
   RaytraceArgs args)
 {
-  // Calculate a 1D coordinate
-  const u16vec2 deltaCoordinate = u16vec2(combinedPixelCoordinate.x, combinedPixelCoordinate.y);
-  const uint updatePixelCoordinate1D = deltaCoordinate.y * args.camera.resolution.x + deltaCoordinate.x;
-
-  // Calculate training pixelCoordinate
-  u16vec2 updatePixelCoordinate;
-  updatePixelCoordinate.y = updatePixelCoordinate1D * args.nrcArgs.rcpActiveTrainingDimensions.x;
-  updatePixelCoordinate.x = updatePixelCoordinate1D - updatePixelCoordinate.y * args.nrcArgs.activeTrainingDimensions.x;
-
-  return updatePixelCoordinate;
+  const uint index = uint(combinedPixelCoordinate.y) * args.camera.resolution.x + combinedPixelCoordinate.x;
+  const uint width = uint(args.nrcArgs.activeTrainingDimensions.x);
+  const uint row = index / width;
+  return u16vec2(index - row * width, row);
 }
 
 // Calculates if an input pixel coordinate in Query coordinate space has an activate training path associated with it.

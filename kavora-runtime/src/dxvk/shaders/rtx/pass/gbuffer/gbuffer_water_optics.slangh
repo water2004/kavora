@@ -17,7 +17,7 @@ RWTexture2D<uint2> WaterEndpointCurrent;
 layout(binding = GBUFFER_BINDING_WATER_ENDPOINT_PREVIOUS)
 Texture2D<uint2> WaterEndpointPrevious;
 layout(rgba32ui, binding = GBUFFER_BINDING_RR_REFLECTION_GUIDE)
-RWTexture2D<uint4> RrReflectionGuide;
+RWTexture2D<uint4> OpticalInterfaceData;
 
 static const uint kWaterSkyEndpoint = 1;
 static const uint kWaterCloudEndpoint = 2;
@@ -62,7 +62,10 @@ struct OpticalBackgroundCoverage
 
 uint waterSurfaceEndpointKey(Surface surface)
 {
-  uint hash = surface.hashPacked * 0x9e3779b1u ^ surface.surfaceMaterialIndex * 0x85ebca77u;
+  // Material slots are assigned in TLAS order and can all change on a single
+  // insertion. Keep the geometry/instance fingerprint separate from the
+  // material change, depth and footprint checks in solveWaterOpticalMotion.
+  uint hash = surface.hashPacked * 0x9e3779b1u ^ surface.instanceTag * 0x85ebca77u;
   hash ^= hash >> 16;
   hash *= 0x7feb352du;
   return 3 + ((hash ^ (hash >> 15)) % ((1u << (32 - kWaterEndpointDepthBits)) - 3));
@@ -86,7 +89,7 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySur
   if (transmission)
   {
     const uint2 endpoints = WaterEndpointCurrent[pixel];
-    const uint4 reflection = RrReflectionGuide[pixel];
+    const uint4 reflection = OpticalInterfaceData[pixel];
     const bool hasReflection = hasWaterOpticalGuide(reflection);
     const uint reflectionRank = reflection.x & kOpticalWeightMagnitudeMask;
     const uint reflectionResponse = (endpoints.y >> 2) & 0x7fffu;
@@ -111,7 +114,7 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySur
     if (preferReflection)
     {
       WaterEndpointCurrent[pixel] = uint2(endpoints.x, optical.endpoint);
-      RrReflectionGuide[pixel] = uint4(reflection.xy,
+      OpticalInterfaceData[pixel] = uint4(reflection.xy,
         packOpticalGuideColor(diffuse) | kOpticalGuideValid | materialFlags,
         packOpticalGuideColor(specular));
       return false;
@@ -149,7 +152,7 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySur
     geometry = uint2(weightRank | (sky ? 0x80000000u : 0u) | history.x, asuint(depth) | history.y);
   }
 
-  RrReflectionGuide[pixel] = uint4(geometry,
+  OpticalInterfaceData[pixel] = uint4(geometry,
     packOpticalGuideColor(diffuse) | kOpticalGuideValid | materialFlags,
     packOpticalGuideColor(specular) | motionFlags);
   PrimaryWorldShadingNormalDLSSRR[pixel] = normalRoughness;

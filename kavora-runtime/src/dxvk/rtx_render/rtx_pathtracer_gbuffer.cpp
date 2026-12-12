@@ -116,6 +116,7 @@ namespace dxvk {
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_OPTICAL_DIRECT_MATERIAL_OUTPUT)
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_OPTICAL_DIRECT_COORDINATES_OUTPUT)
+        RW_STRUCTURED_BUFFER(GBUFFER_BINDING_OPTICAL_DEMAND)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MEDIUM_STATE_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_TEXTURE_COORD_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_SURFACE_INDEX_OUTPUT)
@@ -520,7 +521,7 @@ namespace dxvk {
       }
       prewarmAllGbufferRayQueryVariants(useNrc);
     } else {
-      const bool psr = RtxOptions::enablePSRR() || RtxOptions::enablePSTR();
+      const bool psr = RtxOptions::enablePSRR() || RtxOptions::enablePSTR() || RtxOptions::independentReflections();
       const bool stochasticAlpha = CompositePass::enableStochasticAlphaBlend();
       const auto prewarm = [&](bool renderTarget) {
         if (psr) {
@@ -529,7 +530,7 @@ namespace dxvk {
         }
         prewarmGbufferRayQueryVariant(
           selectGbufferRayQueryFeatureVariant(debug, false, psr, false, renderTarget, stochasticAlpha), useNrc);
-        if (psr && !useNrc && !renderTarget) {
+        if (psr && !useNrc && !renderTarget && !RtxOptions::independentReflections()) {
           prewarmGbufferRayQueryVariant(
             selectGbufferRayQueryFeatureVariant(debug, false, true, true, false, stochasticAlpha), false);
         }
@@ -599,7 +600,8 @@ namespace dxvk {
   };
 
   void DxvkPathtracerGbuffer::logPsrDispatchWidths(RtxContext* ctx, VkExtent3D extent, const RaytraceArgs& args) const {
-    if (!(args.enablePSRR || args.enablePSTR || args.enableRaytracedRenderTarget) || m_pathQueues == nullptr)
+    if (!(args.enablePSRR || args.enablePSTR || args.enableIndependentReflections || args.enableRaytracedRenderTarget) ||
+        m_pathQueues == nullptr)
       return;
     const GbufferQueueLayout queues(device(), extent, args);
     const uint32_t bands = util::ceilDivide(extent.height, queues.bandHeight);
@@ -741,7 +743,7 @@ namespace dxvk {
       recordHistory ? m_waterOptics[currentWater].endpoints.view : nullptr, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_WATER_ENDPOINT_PREVIOUS,
       recordHistory ? m_waterOptics[currentWater ^ 1u].endpoints.view : nullptr, nullptr);
-    ctx->bindResourceView(GBUFFER_BINDING_RR_REFLECTION_GUIDE, frame.get<&RaytracingFrame::m_rayReconstructionReflectionGuide>().view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_RR_REFLECTION_GUIDE, frame.get<&RaytracingFrame::m_opticalInterfaceData>().view, nullptr);
 #define GBUFFER_BIND_WATER_IMAGE(binding, descriptor, type, name, view) ctx->bindResourceView(binding, water.view(), nullptr);
     GBUFFER_WATER_IMAGES(GBUFFER_BIND_WATER_IMAGE)
 #undef GBUFFER_BIND_WATER_IMAGE
@@ -892,7 +894,7 @@ namespace dxvk {
 
     // Bind necessary resources for Neural Radiance Cache
     NeuralRadianceCache& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
-    nrc.bindGBufferPathTracingResources(*ctx);
+    nrc.bindGBufferPathTracingResources(*ctx, args.nrcArgs.opticalQueryLimit != 0);
 
     const VkExtent3D& rayDims = frame.get<&RaytracingFrame::m_compositeOutputExtent>();
 
@@ -900,7 +902,7 @@ namespace dxvk {
     const bool serEnabled = RtxOptions::isShaderExecutionReorderingInPathtracerGbufferEnabled();
     const bool ommEnabled = RtxOptions::getEnableOpacityMicromap();
     const bool includePortals = RtxOptions::rayPortalModelTextureHashes().size() > 0 || args.numActiveRayPortals > 0;
-    const bool psrEnabled = args.enablePSRR || args.enablePSTR;
+    const bool opticalPathsEnabled = args.enablePSRR || args.enablePSTR || args.enableIndependentReflections;
     const bool debugViewEnabled = args.debugView != 0;
     const bool usePipelineDefaultFeatureVariant =
       args.enableRaytracedRenderTarget ||
@@ -923,15 +925,17 @@ namespace dxvk {
     // The compacted GBuffer samples inline too, because PSR prepare reads the material back from the GBuffer,
     // which inactive pixels do not store. Its first hits then take their decals before sampling.
     // See geometryResolverResolvesDecalBeforePSR.
+    // The optical classification needs the original hit and source material.
     const bool usePSRPrepare =
-      psrEnabled &&
+      opticalPathsEnabled &&
+      !args.enableIndependentReflections &&
       !nrcEnabled &&
       !args.enableRaytracedRenderTarget &&
       args.sparseRenderingArgs.mode == SparseRenderingMode::Off;
     const uint32_t rayQueryFeatureVariant = selectGbufferRayQueryFeatureVariant(
       debugViewEnabled,
       args.enableObjectPicking,
-      psrEnabled,
+      opticalPathsEnabled,
       usePSRPrepare,
       args.enableRaytracedRenderTarget,
       args.enableStochasticAlphaBlend);
@@ -1094,7 +1098,7 @@ namespace dxvk {
     dispatchDeferredDecals();
     dispatchPSRPrepare();
 
-    if (!psrEnabled && !args.enableRaytracedRenderTarget) {
+    if (!opticalPathsEnabled && !args.enableRaytracedRenderTarget) {
       return;
     }
 

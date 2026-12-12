@@ -22,6 +22,8 @@
 #pragma once
 
 #include "rtx/pass/nrc/nrc_resolve_binding_indices.h"
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
+#include "rtx/algorithm/camera_transport.slangh"
 
 #define ENABLE_NRC 1  // Needed to access global values guarded by the define
 #include "rtx/external/NRC.slangh"
@@ -61,7 +63,15 @@ Texture2D<uint16_t> ActiveLocalPixelCoords;
 layout(binding = NRC_RESOLVE_BINDING_TILE_ACTIVE_COUNTS_INPUT)
 Texture2D<uint2> TileActiveCounts;
 
+layout(binding = NRC_RESOLVE_BINDING_PRIMARY_ATTENUATION)
+Texture2D<uint> PrimaryAttenuation;
+layout(binding = NRC_RESOLVE_BINDING_SECONDARY_ATTENUATION)
+Texture2D<uint> SecondaryAttenuation;
+
 // Inputs / Outputs
+
+layout(rgba32ui, binding = NRC_RESOLVE_BINDING_OPTICAL_RECEIVER_DATA)
+RWTexture2D<uint4> OpticalReceiverData;
 
 layout(rgba16f, binding = NRC_RESOLVE_BINDING_PRIMARY_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
 RWTexture2D<vec4> PrimaryDiffuseRadianceHitDistance;
@@ -380,6 +390,42 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
   }
 
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
+
+  if (cb.nrcArgs.opticalQueryLimit != 0 && geometryFlags.pairedOpticalDirect)
+  {
+    const uint4 pair = OpticalReceiverData[compactedCoordinate];
+    if ((pair.w & kOpticalReceivers) != 0)
+    {
+      uint index = pair.x;
+      float3 radiance = 0.0f;
+      if (opticalReceiverCached(pair.w, true))
+      {
+        const float3 transmission = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
+        const float3 value = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[index++]);
+        radiance += transmission * NrcDecodeLogLuvHdr(pair.y) * NrcSanitizeNansInfs(value);
+      }
+      if (opticalReceiverCached(pair.w, false))
+      {
+        const float3 reflection = unpackSceneAttenuation(SecondaryAttenuation[compactedCoordinate], usesHdrAttenuation(cb));
+        const float3 value = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[index]);
+        radiance += reflection * NrcDecodeLogLuvHdr(pair.z) * NrcSanitizeNansInfs(value);
+      }
+      const uint flags = pair.w | kOpticalResolved |
+        (cb.nrcArgs.nrcConstants.radianceCacheDirect ? kOpticalFullRadiance : 0u);
+      OpticalReceiverData[compactedCoordinate] = uint4(asuint(radiance), flags);
+      if (cb.debugView == DEBUG_VIEW_NRC_RESOLVED_RADIANCE)
+      {
+        storeInDebugView(pixelCoordinate, radiance);
+      }
+      // A fully traced camera path already published its radiance and has
+      // no QueryPathInfo this frame. Never re-use a previous frame's record.
+      if (opticalReceiverCached(pair.w, geometryFlags.primarySelectedIntegrationSurface) ||
+          (pair.w & kOpticalTraceToEnd) != 0)
+      {
+        return;
+      }
+    }
+  }
 
   const uint sampleIndex = 0;
   const uint samplesPerPixel = push.samplesPerPixel;

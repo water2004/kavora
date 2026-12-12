@@ -12,6 +12,7 @@ namespace dxvk {
     Matrix4 viewToProjection;
     Matrix4 projectionToView;
     Matrix4 clipToPreviousClip;
+    Matrix4 previousClipToClip;
     Vector2 jitter;
     Vector3 position;
     Vector3 up;
@@ -27,11 +28,12 @@ namespace dxvk {
       , up(camera.getUp())
       , right(camera.getRight())
       , direction(camera.getDirection()) {
-      // Preserve NGX's single-precision conversion and multiplication order.
-      const Matrix4 viewToWorld = camera.getViewToWorld();
-      const Matrix4 previousWorldToView = camera.getPreviousWorldToView();
-      const Matrix4 previousViewToProjection = camera.getPreviousViewToProjection();
-      clipToPreviousClip = previousViewToProjection * previousWorldToView * viewToWorld * projectionToView;
+      // Round each direction only after composing and inverting the unjittered transform.
+      const Matrix4d reprojection =
+        camera.getPreviousViewToProjection() * camera.getViewToPreviousView() * camera.getProjectionToView();
+      clipToPreviousClip = reprojection;
+      previousClipToClip = inverse(reprojection);
+
       float offset[2];
       camera.getJittering(offset);
       jitter = Vector2(offset[0], offset[1]);

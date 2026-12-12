@@ -68,6 +68,7 @@ namespace dxvk {
 
     Rc<DxvkBuffer>& getBuffer(nrc::BufferIdx nrcResourceType);
     DxvkBufferSlice getBufferSlice(DxvkContext& ctx, nrc::BufferIdx nrcResourceType);
+    size_t queryCapacity() const;
 
     void clearBuffer(DxvkContext& ctx, nrc::BufferIdx nrcResourceType, VkPipelineStageFlagBits dstStageMask, VkAccessFlags dstAccessMask);
     VkBufferMemoryBarrier createVkBufferMemoryBarrier(nrc::BufferIdx bufferIndex, VkAccessFlags srcAccessMask, VkAccessFlags dstAccessMask);

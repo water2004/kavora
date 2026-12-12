@@ -28,7 +28,9 @@
 #include "rtx/concept/ray/ray.slangh"
 #include "rtx/concept/surface/surface.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
 #include "rtx/algorithm/integrator_direct.slangh"
+#include "rtx/pass/nrc/nrc_surface_queries.slangh"
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 
 #ifndef SHADOW_TERMINATOR_FIX_ALLOWED
@@ -81,6 +83,53 @@ void deserializeInteractions(
   }
 }
 
+// GBuffer has finished counting this frame's extra requests and original
+// camera misses. Never include a PSR sky hit here: its sibling may use the slot.
+bool admitOpticalPair()
+{
+  uint active = cb.camera.resolution.x * cb.camera.resolution.y;
+  if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+  {
+    active = ActivePixelCount[COMPACT_ACTIVE_PIXELS_COUNT_SLOT_ACTIVE_PIXELS];
+  }
+  const uint camera = active - min(active, OpticalQueryDemand[NRC_OPTICAL_PRIMARY_MISSES]);
+  const uint limit = cb.nrcArgs.opticalQueryLimit;
+  const uint budget = limit - min(limit, camera);
+  const uint demand = OpticalQueryDemand[NRC_OPTICAL_FINITE_PAIRS];
+  if (demand <= budget)
+  {
+    return demand != 0;
+  }
+
+  const uint count = WaveActiveCountBits(true);
+  const uint lane = WavePrefixCountBits(true);
+  uint base = 0;
+  if (WaveIsFirstLane())
+  {
+    InterlockedAdd(OpticalQueryDemand[NRC_OPTICAL_NEXT_RANK], count, base);
+  }
+  const uint rank = WaveReadLaneFirst(base) + lane;
+
+  // Rotate one systematic sample per stratum independently of the Fresnel draw.
+  // At most budget overflows since demand * step <= budget * (2^32-1).
+  const uint step = (0xffffffffu / demand) * budget;
+  const uint phase = rank * step + cb.frameIdx * 0x9e3779b9u;
+  return rank < demand && phase + step < phase;
+}
+
+uint appendOpticalQueries(uint mask)
+{
+  const uint records = countbits(mask);
+  const uint offset = WavePrefixSum(records);
+  const uint count = WaveActiveSum(records);
+  uint first = 0;
+  if (WaveIsFirstLane())
+  {
+    InterlockedAdd(SurfaceQueryCounters[uint(NrcCounter::Queries)], count, first);
+  }
+  return WaveReadLaneFirst(first) + offset;
+}
+
 void integrate_direct_pass(uvec2 threadIndex)
 {
   uvec2 compactedCoordinate;
@@ -102,44 +151,80 @@ void integrate_direct_pass(uvec2 threadIndex)
   const bool missOfSelectedIntegrationSurface =
     isSelectedIntegrationSurfaceGBufferMiss(geometryFlags, primaryGBufferMiss, secondaryGBufferMiss);
 
+  const bool independent = geometryFlags.independentOpticalReceiver;
+  geometryFlags.independentOpticalReceiver = false;
   OpticalDirectMaterial pair = {};
   if (cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting &&
-      geometryFlags.hasSecondarySurface() && !primaryGBufferMiss && !secondaryGBufferMiss &&
+      geometryFlags.hasSecondarySurface() && (independent || (!primaryGBufferMiss && !secondaryGBufferMiss)) &&
       (!cb.enableNrc || !cb.nrcArgs.nrcConstants.radianceCacheDirect || cb.nrcArgs.nrcConstants.enableTerminationHeuristic))
   {
     pair.words = OpticalDirectMaterialData[compactedCoordinate];
   }
-  // The decal pass has consumed its flag. Publish which direct buffers contain samples for this slot.
-  if (geometryFlags.pairedOpticalDirect != pair.complete())
+  // Before writing the sampled lobe, release the flag used by RTXDI.
+  const bool shadeBoth = pair.canShadeBoth(primaryGBufferMiss, secondaryGBufferMiss, independent);
+  if (independent || geometryFlags.pairedOpticalDirect != shadeBoth)
   {
-    geometryFlags.pairedOpticalDirect = pair.complete();
+    geometryFlags.pairedOpticalDirect = shadeBoth;
     geometryFlagsWriteToGBuffer(geometryFlags, ivec2(compactedCoordinate), SharedFlags);
   }
 
-  if (primaryGBufferMiss || (!geometryFlags.primarySelectedIntegrationSurface && !pair.complete()))
+  uint requested = 0;
+  uint cached = 0;
+  uint firstQuery = 0;
+  bool traceToEnd = false;
+  if (shadeBoth && independent && cb.nrcArgs.opticalQueryLimit != 0)
+  {
+    requested = pair.queryMask();
+    if (requested != 0)
+    {
+      bool admitted = true;
+      if (!primaryGBufferMiss && !secondaryGBufferMiss &&
+          needsExtraOpticalQuery(requested, geometryFlags.primarySelectedIntegrationSurface))
+      {
+        admitted = admitOpticalPair();
+      }
+      // A mixed pair always queries the cacheable receiver. On exhaustion
+      // the other receiver follows a real path without issuing a second query.
+      // A denied dual request keeps its original Fresnel-weighted path.
+      traceToEnd = !admitted && requested != kOpticalReceivers;
+      if (admitted || traceToEnd)
+      {
+        cached = requested;
+        firstQuery = appendOpticalQueries(cached);
+      }
+    }
+  }
+  uint2 trainingCoordinate;
+  const bool trainsAtReceiver = cached != 0 && !missOfSelectedIntegrationSurface && cb.allowNrcTraining &&
+    Nrc::calculateNrcTrainingPathForQueryPixel(pixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
+      NrcTrainingQueryReservoir, cb.nrcArgs, trainingCoordinate);
+  uint2 queryModulation = uint2(0);
+
+  if (primaryGBufferMiss || (!geometryFlags.primarySelectedIntegrationSurface && !shadeBoth))
   {
     PrimaryDirectDiffuseLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
     PrimaryDirectSpecularLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
   }
 
-  if (secondaryGBufferMiss || (geometryFlags.primarySelectedIntegrationSurface && !pair.complete()))
+  if (secondaryGBufferMiss || (geometryFlags.primarySelectedIntegrationSurface && !shadeBoth))
   {
-    SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
-    SecondaryCombinedSpecularLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
+    SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] = float4(0);
+    SecondaryCombinedSpecularLobeRadianceHitDistance[compactedCoordinate] = float4(0);
   }
 
-  // Note: Early out if no more work on the selected integration surface is needed
-  if (missOfSelectedIntegrationSurface)
+  // A missed indirect lobe can still have a finite companion receiving direct light.
+  if (missOfSelectedIntegrationSurface && !shadeBoth)
   {
     return;
   }
 
+  uint lightingEvents = 0;
   const float selectionPdf = SharedIntegrationSurfacePdf[compactedCoordinate];
   Ray viewRay = {};
   viewRay.spreadAngle = float(float16_t(cb.screenSpacePixelSpreadHalfAngle));
 
   // Shade the companion first. The selected indirect path reuses its GBuffer storage for the ray seed.
-  const uint surfaceCount = pair.complete() ? 2u : 1u;
+  const uint surfaceCount = shadeBoth ? 2u : 1u;
   [loop]
   for (uint index = 0; index < surfaceCount; ++index)
   {
@@ -149,6 +234,10 @@ void integrate_direct_pass(uvec2 threadIndex)
     if (companion)
     {
       endpoint.primarySelectedIntegrationSurface = !geometryFlags.primarySelectedIntegrationSurface;
+      if (endpoint.primarySelectedIntegrationSurface ? primaryGBufferMiss : secondaryGBufferMiss)
+      {
+        continue;
+      }
       endpoint.objectMask = pair.otherObjectMask();
       endpoint.pomOpaqueSurfaceEncountered = cb.pomEnableDirectLighting && pair.otherUsesPom();
       if (endpoint.pomOpaqueSurfaceEncountered)
@@ -156,6 +245,10 @@ void integrate_direct_pass(uvec2 threadIndex)
         const uint slotIndex = linearStorageIndex(compactedCoordinate, cb.camera.resolution.x, cb.sparseRenderingArgs);
         companionCoordinates = OpticalDirectCoordinatesData[slotIndex];
       }
+    }
+    else if (missOfSelectedIntegrationSurface)
+    {
+      continue;
     }
 
     MinimalRayInteraction rayHit;
@@ -165,13 +258,34 @@ void integrate_direct_pass(uvec2 threadIndex)
     deserializeInteractions(pixelCoordinate, compactedCoordinate, endpoint, companion ? pair.words : uint4(0),
       rayHit, surface, packedTbn, material);
 
+    const bool cachedReceiver = opticalReceiverCached(cached, endpoint.primarySelectedIntegrationSurface);
+    const bool cachedFullRadiance = cachedReceiver && cb.nrcArgs.nrcConstants.radianceCacheDirect;
+    const bool evaluateReceiverEmissive = cachedReceiver && !cachedFullRadiance &&
+      cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
+    if (cachedReceiver)
+    {
+      const uint receiver = endpoint.primarySelectedIntegrationSurface ? 0u : 1u;
+      const NrcRadianceParams query = surfaceNrcParameters(surface.position,
+        opaqueSurfaceMaterialInteractionCreate(material), rayHit.viewDirection);
+      // Single-receiver requests have no hole before a reflected hit.
+      const uint offset = receiver == 1u && opticalReceiverCached(cached, true) ? 1u : 0u;
+      SurfaceQueryParameters[firstQuery + offset] = query;
+      queryModulation[receiver] = NrcEncodeLogLuvHdr(
+        cb.nrcArgs.nrcConstants.learnIrradiance ? query.albedo + query.specular : float3(1.0f));
+    }
+
     // Denoising uses the opacity-adjusted reflectivity after the last material read.
     if (material.type == surfaceMaterialTypeOpaque)
     {
       const vec4 reflectivity = vec4(opaqueSurfaceMaterialGetAdjustedBaseReflectivity(opaqueSurfaceMaterialInteractionCreate(material)), 0.0f);
       if (endpoint.primarySelectedIntegrationSurface)
       {
-        PrimaryBaseReflectivity[compactedCoordinate] = reflectivity;
+        // Selected primary receivers can still need the original F0 in
+        // emissive NEE. Only that pass may apply their diffuse opacity floor.
+        if (companion || cachedReceiver || !cb.neeCacheArgs.enable || !cb.neeCacheArgs.enableOnFirstBounce)
+        {
+          PrimaryBaseReflectivity[compactedCoordinate] = reflectivity;
+        }
       }
       else
       {
@@ -179,21 +293,33 @@ void integrate_direct_pass(uvec2 threadIndex)
       }
     }
 
-    if (!companion)
+    // A terminated camera path needs no indirect seed. Its training path,
+    // when selected on the SDK lattice, still samples the original receiver.
+    if (!companion && (!cachedReceiver || trainsAtReceiver || shaderDebugView(cb.debugView) != DEBUG_VIEW_DISABLED))
     {
       sampleAndStoreIndirectRayPathSample(pixelCoordinate, compactedCoordinate, viewRay, selectionPdf,
-        rayHit, surface, packedTbn, material, endpoint);
+        rayHit, surface, packedTbn, material, endpoint, evaluateReceiverEmissive);
     }
 #ifdef SHADOW_TERMINATOR_FIX_ALLOWED
     if (cb.shadowTerminatorArgs.enableOffset)
     {
-      surface.shadowTerminatorOffset = pair.complete() && !endpoint.primarySelectedIntegrationSurface
+      surface.shadowTerminatorOffset = pair.hasReflection() && !endpoint.primarySelectedIntegrationSurface
         ? pair.reflectionShadowOffset() : SharedTerminatorFix[pixelCoordinate];
     }
 #endif
     RNG rng = createRNGStream(pixelCoordinate, cb.frameIdx, RNGStream::DirectLighting, uint(companion));
     integrateDirectPath(rng, pixelCoordinate, compactedCoordinate, endpoint,
-      pair.complete() ? 1.0f : selectionPdf, !companion && endpoint.primarySelectedIntegrationSurface,
-      viewRay, rayHit, surface, packedTbn, material, companion, companionCoordinates);
+      shadeBoth ? 1.0f : selectionPdf, !independent && !companion && endpoint.primarySelectedIntegrationSurface,
+      viewRay, rayHit, surface, packedTbn, material, companion, companionCoordinates,
+      !cachedFullRadiance || (!companion && trainsAtReceiver),
+      evaluateReceiverEmissive, !companion && trainsAtReceiver, lightingEvents);
+  }
+
+  if (shadeBoth && cb.nrcArgs.opticalQueryLimit != 0)
+  {
+    // Also clear legacy and unadmitted material words before switching their role.
+    const uint flags = lightingEvents | cached | (requested << kOpticalRequestShift) | (trainsAtReceiver ? kOpticalTraining : 0u) |
+      (traceToEnd ? kOpticalTraceToEnd : 0u);
+    OpticalDirectMaterialData[compactedCoordinate] = uint4(firstQuery, queryModulation, flags);
   }
 }

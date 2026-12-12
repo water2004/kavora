@@ -179,7 +179,7 @@ struct RtSurface {
   }
 
   void writeGPUData(unsigned char* data, std::size_t& offset, size_t surfaceIndex, uint64_t timeUs,
-      uint32_t gpuMaterialIndex = MATERIAL_INDEX_INVALID) const {
+      uint32_t gpuMaterialIndex = MATERIAL_INDEX_INVALID, uint64_t instanceIdentity = 0) const {
     [[maybe_unused]] const std::size_t oldOffset = offset;
 
     // Note: Position buffer and surface material index are required for proper
@@ -364,6 +364,8 @@ struct RtSurface {
     textureFlags |= hasWaterContact ? (1 << 19) : 0;
     textureFlags |= isMatchedIorBoundary ? (1 << 20) : 0;
     textureFlags |= receivesGroundRain ? (1 << 21) : 0;
+    // Ten spare bits distinguish repeated geometry across frame-local draw reordering.
+    textureFlags |= static_cast<uint32_t>(instanceIdentity) << 22;
 
     writeGPUHelper(data, offset, textureFlags);
 

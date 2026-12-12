@@ -47,7 +47,7 @@ namespace dxvk {
       &RaytracingFrame::m_primarySpecularAlbedo,
       &RaytracingFrame::m_primarySpecularAlbedoDLSSRR,
       &RaytracingFrame::m_rayReconstructionSpecularMotion,
-      &RaytracingFrame::m_rayReconstructionReflectionGuide,
+      &RaytracingFrame::m_opticalInterfaceData,
       &RaytracingFrame::m_rayReconstructionPrimaryMotion,
       &RaytracingFrame::m_primaryDisocclusionMaskForRR>;
 
@@ -59,7 +59,7 @@ namespace dxvk {
 
     struct DispatchConstants {
       VkExtent3D compositeOutputExtent;
-      uint32_t enableRaytracedRenderTarget;
+      uint32_t hdrAttenuation;
       uint32_t debugView;
       vec4 debugKnob;
       uint32_t frameIdx;

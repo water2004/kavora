@@ -39,6 +39,7 @@
 #include "rtx/algorithm/visibility.slangh"
 #include "rtx/algorithm/rtxcr/rtxcr_material.slangh"
 #include "integrator.slangh"
+#include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 
 // From 'Predictable and Targeted Softening of the Shadow Terminator'.
 // Returns a [0,1] weight to smooth the shadow terminator on the diffuse lobe.
@@ -96,7 +97,7 @@ void evalNEEPrimary(
   OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
   bool companion,
   OpticalDirectCoordinates companionCoordinates,
-  inout RNG randomState)
+  bool opticalRis, inout uint lightingEvents, inout RNG randomState)
 {
   // Setup and trace the visibility ray
 
@@ -150,6 +151,7 @@ void evalNEEPrimary(
   vec3 diffuseLobeWeight = vec3(0.0f, 0.0f, 0.0f);
   vec3 specularLobeWeight = vec3(0.0f, 0.0f, 0.0f);
   vec3 diffuseTransmissionLobeWeight = vec3(0.0f, 0.0f, 0.0f);
+  float terminator = 1.0f;
 
   if (isValidLightSample)
   {
@@ -164,11 +166,12 @@ void evalNEEPrimary(
     if (cb.shadowTerminatorArgs.soften)
     {
       // soften the abrupt edge between light and shadow, see function description
-      splitWeight.diffuseReflectionWeight *= softenShadowTerminator(
+      terminator = softenShadowTerminator(
         minimalSurfaceInteraction.geometryNormal,
         opaqueSurfaceMaterialInteraction.shadingNormal,
         lightDirection
       );
+      splitWeight.diffuseReflectionWeight *= terminator;
     }
 
     // SSS is a generic version for diffuse, remove the diffuse lobe when SSS is enabled to avoid duplication.
@@ -187,6 +190,20 @@ void evalNEEPrimary(
   if (needsPomVisibilityInputs)
   {
     textureCoordinates = companion ? companionCoordinates.textureCoordinates() : asfloat(SharedTextureCoord[compactedCoordinate]);
+  }
+
+  if (opticalRis)
+  {
+    // Independent receivers use local RIS proposals, with no RTXDI visibility
+    // feedback. A zero projected BSDF cannot contribute for any visibility.
+    if (!isDiffusionProfileSss && !any(diffuseLobeWeight + specularLobeWeight + diffuseTransmissionLobeWeight > 0.0f))
+    {
+      hitDistance = 0;
+      hasOpaqueHit = false;
+      illuminance = 0;
+      return;
+    }
+    lightingEvents |= geometryFlags.primarySelectedIntegrationSurface ? kOpticalShadowT : kOpticalShadowR;
   }
 
   if (isValidLightSample)
@@ -380,7 +397,7 @@ void sampleAndStoreIndirectRayPathSample(
   MinimalSurfaceInteraction primarySurfaceInteraction,
   uint packedGeometryTBN,
   PolymorphicSurfaceMaterialInteraction primaryPolymorphicSurfaceMaterialInteraction,
-  inout GeometryFlags geometryFlags)
+  inout GeometryFlags geometryFlags, bool usesOpticalReceiverNee)
 {
   const uint8_t materialType = polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction);
   uint mediumState = materialType == surfaceMaterialTypeTranslucent || geometryFlags.insideMedium
@@ -426,8 +443,18 @@ void sampleAndStoreIndirectRayPathSample(
     firstRayPathSampledLobe == opaqueLobeTypeOpacityTransmission;
   indirectSampleData.store(compactedCoordinate, aliasedData2.IndirectFirstSampledLobeData);
 
+  // The straight-through opacity lobe is a discrete event. A triangle
+  // sampled in solid angle cannot compete with it, even on a paired hit.
+  const bool neeCacheEnabled = cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
+  const bool usesNeeCache = neeCacheEnabled && (geometryFlags.primarySelectedIntegrationSurface || usesOpticalReceiverNee) &&
+    materialType == surfaceMaterialTypeOpaque && !indirectSampleData.firstSampledLobeIsOpacityTransmission;
   float totalPdf = 0;
-  if (polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
+  if (usesNeeCache && firstRayPathSampledLobe == opaqueLobeTypeDiffuseTransmission)
+  {
+    // Only this continuous lobe samples the back hemisphere.
+    totalPdf = firstSampledLobePdf * firstSampledSolidAnglePdf;
+  }
+  else if (usesNeeCache)
   {
     const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction = opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction);
     float diffuseProposalPdf = 0.0f;
@@ -447,7 +474,6 @@ void sampleAndStoreIndirectRayPathSample(
 #if NEE_CACHE_TOTAL_PROBE > 0x8000
   #error "The first-bounce NEE cache cell must fit in 15 bits"
 #endif
-  const bool neeCacheEnabled = cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
   uint neeCell = 0;
   if (neeCacheEnabled && firstSampledSolidAnglePdf > 0.0f && any(throughput > 0.0f))
   {
@@ -456,9 +482,6 @@ void sampleAndStoreIndirectRayPathSample(
       sampleUniformIntRng(rng)));
   }
 
-  // First-bounce NEE samples only the primary opaque receiver. Secondary paths can still populate the cache.
-  const bool usesNeeCache = neeCacheEnabled && geometryFlags.primarySelectedIntegrationSurface &&
-    materialType == surfaceMaterialTypeOpaque;
   const uint packedNeeData = uint(float16BitsToUint16(float16_t(totalPdf))) | (neeCell << 16) |
     (usesNeeCache ? kFirstBounceNeeCacheMisBit : 0u);
   NeeCacheThreadTask[compactedCoordinate] = uint2(packedNeeData, packedGeometryTBN);
@@ -484,7 +507,9 @@ void integrateDirectPath(
   Ray primaryRay, MinimalRayInteraction primaryMinimalRayInteraction, MinimalSurfaceInteraction primarySurfaceInteraction,
   uint32_t primaryPackedGeometryTBN,
   PolymorphicSurfaceMaterialInteraction primaryPolymorphicSurfaceMaterialInteraction,
-  bool companion, OpticalDirectCoordinates companionCoordinates)
+  bool companion, OpticalDirectCoordinates companionCoordinates, bool evaluateLighting,
+  bool evaluateReceiverEmissive, bool hasNrcTrainingPath,
+  inout uint lightingEvents)
 {
 
   // Note: Throughput starts off by dividing by the PDF for the integration surface from the g-buffer pass.
@@ -499,10 +524,14 @@ void integrateDirectPath(
   vec3 specularLobeRadiance = vec3(0.0f, 0.0f, 0.0f);
   float lightHitDistance = 0.0f;
   float illuminance = 0;
-
-  if (cb.enableDirectLighting && polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
+  if (evaluateLighting && cb.enableDirectLighting && polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
   {
     OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction = opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction);
+
+    if (geometryFlags.pairedOpticalDirect)
+    {
+      lightingEvents |= geometryFlags.primarySelectedIntegrationSurface ? kOpticalDirectT : kOpticalDirectR;
+    }
 
     // Select a light for NEE
 
@@ -551,7 +580,7 @@ void integrateDirectPath(
         inverseSelectionPdf, sampledTransportPortalIndex, geometryFlags,
         primaryRay, primaryMinimalRayInteraction, primarySurfaceInteraction, primaryPackedGeometryTBN,
         opaqueSurfaceMaterialInteraction, companion, companionCoordinates,
-        randomState);
+        geometryFlags.pairedOpticalDirect && !usePrimaryReservoir, lightingEvents, randomState);
 
       if (rtxdiLightSampleValid && hasOpaqueHit && cb.enableRtxdiDiscardInvisibleSamples)
       {
@@ -563,6 +592,19 @@ void integrateDirectPath(
         RAB_StoreReservoir(reservoir, pixelCoordinate, RTXDI_GetSpatialOutputPage());
       }
     }
+  }
+
+  vec3 emissiveDiffuse = vec3(0);
+  if (evaluateReceiverEmissive)
+  {
+    vec3 emissiveSpecular;
+    // Parallax and subsurface receivers are excluded before optical NRC queries are emitted.
+    evaluateReceiverEmissiveNee(pixelCoordinate, geometryFlags, primaryRay,
+      primaryMinimalRayInteraction, primarySurfaceInteraction,
+      opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction),
+      SURFACE_INDEX_INVALID, vec4(0), hasNrcTrainingPath, emissiveDiffuse, emissiveSpecular);
+    diffuseLobeRadiance += emissiveDiffuse;
+    specularLobeRadiance += emissiveSpecular;
   }
 
   // Output direct lighting radiance information

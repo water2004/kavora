@@ -21,6 +21,7 @@
 */
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <random>
 
@@ -37,6 +38,9 @@ namespace dxvk {
   using NrcResolveFrame = FrameResourceView<
     &RaytracingFrame::m_raytraceArgs,
     &RaytracingFrame::m_sharedFlags,
+    &RaytracingFrame::m_opticalDirectMaterial,
+    &RaytracingFrame::m_primaryAttenuation,
+    &RaytracingFrame::m_secondaryAttenuation,
     &RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords,
     &RaytracingFrame::m_sparseRenderingTileActiveCounts,
     &RaytracingFrame::m_primaryIndirectDiffuseRadiance,
@@ -205,9 +209,8 @@ namespace dxvk {
 
     DxvkBufferSlice getBufferSlice(RtxContext& ctx, ResourceType resourceType);
 
-    VkExtent3D calcRaytracingResolution() const;
-
-    void bindGBufferPathTracingResources(RtxContext& ctx);
+    void bindGBufferPathTracingResources(RtxContext& ctx, bool opticalQueries);
+    const Rc<DxvkBuffer>& getOpticalDemand() const { return m_opticalDemand; }
     void bindIntegrateIndirectPathTracingResources(RtxContext& ctx);
 
     const Resources::Resource& getTrainingQueryReservoir() const { return m_trainingQueryReservoir; }
@@ -250,7 +253,7 @@ namespace dxvk {
     bool initialize(DxvkDevice& device);
     void releaseResources();
     void dispatchResolve(RtxContext& ctx, NrcResolveFrame frame);
-    void copyNumberOfTrainingRecords(RtxContext& ctx);
+    void copyNumberOfTrainingRecords(RtxContext& ctx, bool allowTraining);
     void readAndResetNumberOfTrainingRecords();
     void calculateActiveTrainingDimensions(float frameTimeMilliseconds, bool forceReset);
     // Raises training dimensions so a training cell stays small enough for the resampling reservoir to address a
@@ -304,6 +307,12 @@ namespace dxvk {
     bool                   m_initSceneBounds = true;
 
     bool                   m_resetHistory = false;
+    static constexpr uint32_t kOpticalWarmupFrames = 8;
+    bool                   m_opticalQueriesEnabled = false;
+    Rc<DxvkBuffer>         m_opticalDemand;
+    uint32_t               m_opticalTrainingFrames = 0;
+    bool                   m_opticalTrainingEnabled = false;
+    std::array<bool, kMaxFramesInFlight> m_opticalTrainingReadback = {};
     VkDeviceSize           m_nrcVideoMemoryUsage = 0;
 
     float                  m_trainingLoss = 0.f;

@@ -83,8 +83,13 @@
 #define INTEGRATE_DIRECT_BINDING_NEE_CACHE_SAMPLE                                   100
 #define INTEGRATE_DIRECT_BINDING_SKY_CDF                                            101
 #define INTEGRATE_DIRECT_BINDING_SKY_SAMPLES                                        102
-#define INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT                     103
+#define INTEGRATE_DIRECT_BINDING_OPTICAL_RECEIVER_DATA                     103
 #define INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT                  104
+#define INTEGRATE_DIRECT_BINDING_NRC_QUERY_PARAMS                                 105
+#define INTEGRATE_DIRECT_BINDING_NRC_COUNTERS                                     106
+#define INTEGRATE_DIRECT_BINDING_NRC_TRAINING_QUERY_RESERVOIR                     107
+#define INTEGRATE_DIRECT_BINDING_PRIMITIVE_ID_PREFIX_SUM                          108
+#define INTEGRATE_DIRECT_BINDING_OPTICAL_DEMAND                                   113
 
 // Aliased Inputs/Outputs
 

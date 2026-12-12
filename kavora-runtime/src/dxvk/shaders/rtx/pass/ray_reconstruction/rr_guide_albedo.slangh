@@ -52,6 +52,14 @@ bool hasWaterOpticalGuide(uint4 guide)
   return (guide.z & kOpticalGuideValid) != 0;
 }
 
+// A valid legacy record always sets kOpticalGuideValid, including its sky cases.
+static const uint kOpticalInterfaceViewModel = 1u << 31;
+
+bool hasIndependentOpticalGuide(uint4 guide)
+{
+  return (guide.z & (kOpticalGuideValid | kOpticalGuideHasSurface)) == kOpticalGuideHasSurface;
+}
+
 uint packOpticalGuideColor(float3 color)
 {
   const uint3 rgb = uint3(round(saturate(color) * 1023.0f));

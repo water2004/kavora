@@ -57,9 +57,12 @@ GBufferMemoryPolymorphicSurfaceMaterialInteraction gBufferMemoryPolymorphicSurfa
     opaqueSurfaceMaterialInteraction.thinFilmThickness :
     opaqueSurfaceMaterialInteraction.opacity;
     
-  const uint8_t flagsAndType = (opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_MASK) |
-                               // Note: Type takes 2 bits currently
-                               (uint8_t(surfaceMaterialTypeOpaque) << 6);
+  // A zero-thickness texel or a thickness override can differ from the material default.
+  // Tag the shared byte according to the value actually stored above.
+  const uint flags = opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_MASK;
+  const uint filmFlag = OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_USE_THIN_FILM_LAYER;
+  const uint8_t flagsAndType = uint8_t((flags & ~filmFlag) | (enableThinFilm ? filmFlag : 0u) |
+                                      (uint(surfaceMaterialTypeOpaque) << 6));
 
   gBufferMemoryPolymorphicSurfaceMaterialInteraction.data0 =
     (uint32_t(f32ToSnorm8(anisotropy)) << 0) |

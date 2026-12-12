@@ -56,11 +56,13 @@ namespace dxvk {
       file << std::setprecision(std::numeric_limits<float>::max_digits10);
       const auto& camera = args.camera;
       file << "{\"nativeFrame\":" << frame << ",\"shaderFrameIdx\":" << args.frameIdx
+           << ",\"independentReflections\":" << args.enableIndependentReflections
+           << ",\"opticalCameraQueryCapacity\":" << args.nrcArgs.opticalQueryLimit
            << ",\"waterOpticsMode\":" << args.waterOpticsMode << ",\"isZUp\":" << args.isZUp
            << ",\"pixelSamplingRate\":" << args.sparseRenderingArgs.pixelSamplingRate
            << ",\"compactedStorageSquaresPerRow\":" << args.sparseRenderingArgs.compactedStorageSquaresPerRow
            << ",\"compactedStorageCapacity\":" << args.sparseRenderingArgs.compactedStorageCapacity
-           << ",\"attenuationEncoding\":\"" << (args.enableRaytracedRenderTarget ? "RGB9E5" : "R11G11B10_UNORM") << '"'
+           << ",\"attenuationEncoding\":\"" << (usesHdrAttenuation(args) ? "RGB9E5" : "R11G11B10_UNORM") << '"'
            << ",\"enableSeparatedDenoisers\":" << args.enableSeparatedDenoisers
            << ",\"enableRtxdi\":" << args.enableRtxdi << ",\"enableNrc\":" << args.enableNrc
            << ",\"nrcTerminationHeuristic\":" << args.nrcArgs.nrcConstants.enableTerminationHeuristic
@@ -186,11 +188,16 @@ namespace dxvk {
         const bool compacted = rtOutput.m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off;
         ctx.takeScreenshot("rrDiffuseGuide", compacted ? rtOutput.m_primaryAlbedoDLSSRR.image : rtOutput.m_primaryAlbedo.image);
         ctx.takeScreenshot("rrSpecularGuide", compacted ? rtOutput.m_primarySpecularAlbedoDLSSRR.image : rtOutput.m_primarySpecularAlbedo.image(Resources::AccessType::Read));
+        // NGX uses packed roughness in rrNormalGuide.w. The lighting receiver
+        // can be a different material behind an independent interface.
         ctx.takeScreenshot("rrNormalGuide", rtOutput.m_primaryWorldShadingNormalDLSSRR.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrDepthGuide", rtOutput.m_primaryDepthDLSSRR.image(Resources::AccessType::Read));
         const bool optical = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
         if (optical) {
-          ctx.takeScreenshot("rrOpticalGuide", rtOutput.m_rayReconstructionReflectionGuide.image);
+          ctx.takeScreenshot("rrOpticalGuide", rtOutput.m_opticalInterfaceData.image);
+          if (rtOutput.m_raytraceArgs.nrcArgs.opticalQueryLimit != 0 && rtOutput.m_opticalDirectMaterial.isValid()) {
+            ctx.takeScreenshot("rrOpticalNrc", rtOutput.m_opticalDirectMaterial.image);
+          }
           if (env::getEnvVar("KAVORA_OPTICAL_HISTORY_CAPTURE") == "1") {
             const auto frame = ctx.m_device->getCurrentFrameId();
             if (const auto water = ctx.m_common->metaPathtracerGbuffer().waterOpticsCapture(frame)) {
@@ -207,7 +214,7 @@ namespace dxvk {
         ctx.takeScreenshot("rrDisocclusionMask", DxvkRayReconstruction::disocclusionGuide(
           DxvkRayReconstruction::DispatchResources(rtOutput), optical).image);
         ctx.takeScreenshot("rrSpecularMotionGuide", rtOutput.m_rayReconstructionSpecularMotion.image);
-        ctx.takeScreenshot("rrRoughnessGuide", rtOutput.m_primaryPerceptualRoughness.image);
+        ctx.takeScreenshot("primaryReceiverRoughness", rtOutput.m_primaryPerceptualRoughness.image);
         ctx.takeScreenshot("primaryResolvedDepth", rtOutput.m_primaryDepth.image);
         ctx.takeScreenshot("primaryResolvedMotion", rtOutput.m_primaryScreenSpaceMotionVector.image);
         if (compacted) {
@@ -229,11 +236,11 @@ namespace dxvk {
     const auto& args = rtOutput.m_raytraceArgs;
     return rayReconstruction.dispatch(&ctx, ctx.m_execBarriers, DxvkRayReconstruction::DispatchResources(rtOutput), {
       .compositeOutputExtent = rtOutput.m_compositeOutputExtent,
-      .enableRaytracedRenderTarget = args.enableRaytracedRenderTarget,
+      .hdrAttenuation = usesHdrAttenuation(args),
       .debugView = args.debugView,
       .debugKnob = args.debugKnob,
       .frameIdx = args.frameIdx,
-      .useOpticalGuides = (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0,
+      .useOpticalGuides = args.enableIndependentReflections || (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0,
       .useCameraFogGuide = usesCameraFogGuide(args),
       .sparseRenderingArgs = args.sparseRenderingArgs,
     }, {

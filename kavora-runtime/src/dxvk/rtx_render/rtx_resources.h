@@ -375,7 +375,7 @@ namespace dxvk
       // Resource containing 1spp radiance from indirect pass - with each pixel containing {diffuse | specular} for a {primary | secondary} surface
       AliasedResource m_indirectRadianceHitDistance;
       Resource m_rayReconstructionSpecularMotion;
-      Resource m_rayReconstructionReflectionGuide;
+      Resource m_opticalInterfaceData;
       Resource m_rayReconstructionPrimaryMotion;
       Resource m_sparseRenderingActiveLocalPixelCoords;
       // Holds each pixel's compacted index counted from its tile's base.

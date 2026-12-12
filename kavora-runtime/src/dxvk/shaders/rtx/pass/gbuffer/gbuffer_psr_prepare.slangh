@@ -132,7 +132,7 @@ void geometryPSRPreparePass(ivec2 pixelCoordinate) {
     surfaceInteractionMemory.positionError = PrimaryPositionError[pixelCoordinate];
     minimalSurfaceInteraction = minimalSurfaceInteractionCreate(surfaceInteractionMemory);
 
-    attenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
+    attenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], usesHdrAttenuation(cb));
   }
 
   // Without a diffuse layer the radiance would be stored back unchanged.
@@ -195,7 +195,7 @@ void geometryPSRPreparePass(ivec2 pixelCoordinate) {
   storeGBufferOpticalSeeds(pixelCoordinate, pixelCoordinate, geometryFlagsEncode(geometryFlags), geometryFlags.isViewModel,
     performPSRR, performPSTR, primaryRay,
     minimalRayInteraction, minimalSurfaceInteraction, attenuation, gbufferLoadPortalRotation(geometryFlags.portalSpace),
-    reflectionPSRSample, transmissionPSRSample, incidentMedium, transmissionMediumState, pstrPenetrateSurface,
+    reflectionPSRSample, transmissionPSRSample, incidentMedium, transmissionMediumState, pstrPenetrateSurface, false,
     useAlternateDisocclusionThreshold, unusedConeRadius);
   SecondaryHitDistance[pixelCoordinate] = PrimaryHitDistance[pixelCoordinate];
   PrimaryDisocclusionThresholdMix[pixelCoordinate] = useAlternateDisocclusionThreshold ? 1.0f : 0.0f;

@@ -78,7 +78,7 @@ struct CompositeArgs {
   uint8_t compositeSecondaryCombinedSpecular;
   // The number of active Ray Portals (Used for Ray Portal sampling). Always <= RAY_PORTAL_MAX_COUNT
   uint8_t numActiveRayPortals;
-  uint8_t padding;
+  uint8_t resolveOpticalNrc;
 
   uint enableSeparatedDenoisers;
   uint frameIdx;
@@ -111,5 +111,5 @@ struct CompositeArgs {
   uint enableDlssNrVolumetricControlMask;
   uint stochasticAlphaBlendAverageSearchMatches;
   uint enableCoverageAov;
-  uint enableRaytracedRenderTarget;
+  uint hdrAttenuation;
 };

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Check water optical plane keys and the mirror/Snell inverse on Slang CPU or Vulkan."""
 import argparse
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -79,7 +80,7 @@ def check_cutout_domain(device, shader):
     center = np.array([.2, -.3])
     dx, dy = np.array([[.83, .31], [.52, 1.17]])
 
-    def cases(camera, phases, taps, size=resolution, temporal=False):
+    def cases(camera, phases, taps, size=resolution, temporal=False, scale=(.5, .5)):
         count = len(phases)
         data = np.zeros((count, 15, 4), dtype=np.float32)
         data[:, :4] = camera
@@ -94,6 +95,7 @@ def check_cutout_domain(device, shader):
         data[:, 13, :2] = center + phases[:, :1] * dx + phases[:, 1:] * dy
         data[:, 13, 2:] = dx
         data[:, 14, :2] = dy
+        data[:, 14, 2:] = scale
         return data
 
     phases = np.array([[0., 0.], [.249, -.385], [-.493, .472]])
@@ -135,17 +137,19 @@ def check_cutout_domain(device, shader):
 
     # Runtime's default 64 phases, expressed as ray offsets.
     halton = .5 - np.array([[radical_inverse(i, 2), radical_inverse(i, 3)] for i in range(1, 65)])
-    for phases, temporal, tolerance in ((phase_grid, False, .009), (phase_grid, True, .009),
-                                        (halton, False, .015), (halton, True, .015)):
+    scales = (None, (.5, .5), (1067 / 1600, 600 / 900), (1., 1.))
+    for (phases, tolerance), scale in product(((phase_grid, .009), (halton, .015)), scales):
+        temporal = scale is not None
         taps = np.tile(np.arange(8), len(phases))
         ray_offsets = np.repeat(phases, 8, axis=0)
         result = dispatch_raw(device, shader, "cutoutDomain",
-                              cases(projection, ray_offsets, taps, temporal=temporal))
+                              cases(projection, ray_offsets, taps, temporal=temporal, scale=scale or (1., 1.)))
         offsets = result[:, 1, 2:]
         assert ((offsets >= -.5) & (offsets <= .5)).all()
         if temporal:
-            assert np.abs(offsets - ray_offsets).max() < 3/16 + 4e-5
-            interior = np.abs(phases).max(axis=1) <= .5 - 3/16
+            radius = np.array(scale) * (3 / 8)
+            np.testing.assert_allclose(np.abs(offsets - ray_offsets).max(axis=0), radius, atol=4e-5, rtol=0)
+            interior = (np.abs(phases) <= .5 - radius).all(axis=1)
             np.testing.assert_allclose(offsets.reshape(-1, 8, 2)[interior].mean(axis=1),
                                        phases[interior], atol=4e-5, rtol=0)
         np.testing.assert_allclose(result[:, 1, :2], np.tile(center, (len(taps), 1)), atol=5e-5, rtol=0)

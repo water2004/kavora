@@ -62,7 +62,7 @@ void integrateIndirectPath(
   vec3 throughput, float rayConeRadius, float firstHitPerceptualRoughness,
   float firstSampledSolidAnglePdf,
   bool firstSampledLobeIsOpacityTransmission,
-  float gbufferSurfaceHitDistance, bool isCacheUpdate)
+  float gbufferSurfaceHitDistance, bool isCacheUpdate, bool allowCameraQuery)
 {
   // Initialize Path State
   // Note: Not technically live state as this is only passed into the resolve call and reconstructed from its output.
@@ -96,7 +96,7 @@ void integrateIndirectPath(
   unused(nrcPixelIndex);
 #endif
 
-  initNrc(pathState, compactedCoordinate, isCacheUpdate, geometryFlags, firstSampledSolidAnglePdf,
+  initNrc(pathState, compactedCoordinate, isCacheUpdate, allowCameraQuery, geometryFlags, firstSampledSolidAnglePdf,
     firstSampledLobeIsOpacityTransmission);
 
   // Note: Initialize the continue path flag based on if an indirect ray should actually be cast, e.g. if the PDF

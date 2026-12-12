@@ -710,16 +710,19 @@ namespace dxvk {
     auto& specularMotion = m_raytracingOutput.m_rayReconstructionSpecularMotion;
     if (!useRayReconstruction) {
       specularMotion = {};
-      m_raytracingOutput.m_rayReconstructionReflectionGuide = {};
       m_raytracingOutput.m_rayReconstructionPrimaryMotion = {};
     } else if (!specularMotion.isValid() || specularMotion.image->info().extent != m_downscaledExtent) {
       specularMotion = createImageResource(ctx, "DLSS-RR Specular Motion", m_downscaledExtent, VK_FORMAT_R16G16_SFLOAT);
-      m_raytracingOutput.m_rayReconstructionReflectionGuide = createImageResource(ctx, "DLSS-RR Reflection Guide",
-        m_downscaledExtent, VK_FORMAT_R32G32B32A32_UINT);
       m_raytracingOutput.m_rayReconstructionPrimaryMotion = createImageResource(ctx, "DLSS-RR Primary Motion",
         m_downscaledExtent, VK_FORMAT_R16G16_SFLOAT);
     }
-    // Shares a primary world position the GBuffer writes once the PSR passes have read this scratch back.
+    auto& opticalGuide = m_raytracingOutput.m_opticalInterfaceData;
+    if (!useRayReconstruction && !RtxOptions::independentReflections()) {
+      opticalGuide = {};
+    } else if (!opticalGuide.isValid() || opticalGuide.image->info().extent != m_downscaledExtent) {
+      opticalGuide = createImageResource(ctx, "Optical Interface", m_downscaledExtent, VK_FORMAT_R32G32B32A32_UINT);
+    }
+    // Shares a primary world position the optical queue writes once the seeds have been read.
     m_raytracingOutput.m_gbufferPSRData[0] = AliasedResource(m_raytracingOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal(), ctx, m_downscaledExtent, VK_FORMAT_R32G32B32A32_SFLOAT, "GBuffer PSR Data 0");
 
     // Alias resources depends on RTX Denoising and GI Options

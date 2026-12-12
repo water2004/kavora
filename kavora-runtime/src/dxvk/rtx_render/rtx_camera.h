@@ -262,6 +262,7 @@ namespace dxvk
     const Matrix4d& getPreviousTranslatedWorldToView(bool freecam = true) const;
     const Matrix4d& getViewToTranslatedWorld(bool freecam = true) const;
     const Matrix4d& getPreviousViewToTranslatedWorld(bool freecam = true) const;
+    Matrix4d getViewToPreviousView(bool freecam = true) const;
 
     const Matrix4d& getViewToProjection() const { return m_matCache[MatrixType::ViewToProjection]; }
     const Matrix4d& getPreviousViewToProjection() const { return m_matCache[MatrixType::PreviousViewToProjection]; }

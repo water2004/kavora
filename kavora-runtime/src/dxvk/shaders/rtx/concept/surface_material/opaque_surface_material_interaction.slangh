@@ -358,7 +358,14 @@ OpaqueMaterialSample opaqueSurfaceMaterialPrepare<let EnablePom : bool>(
     }
 #endif
 
-    sample.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_HEIGHT_TEXTURE;
+    // A neutral atlas texel at the top of an inward-only relief has neither
+    // parallax displacement nor any higher occluder on a departing light ray.
+    const float4 atlas = surfaceInteraction.textureCoordinateBounds;
+    const bool neutralTop = all(atlas.zw > atlas.xy) && opaqueSurfaceMaterial.displaceOut == 0.0f && pomHit.z == 1.0f;
+    if (!neutralTop)
+    {
+      sample.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_HEIGHT_TEXTURE;
+    }
   }
 #endif
 

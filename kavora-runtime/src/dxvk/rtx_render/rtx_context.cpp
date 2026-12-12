@@ -407,6 +407,12 @@ namespace dxvk {
       m_prevReferenceAccumulation = referenceAccumulation;
     }
 
+    const bool independentReflections = RtxOptions::independentReflections();
+    if (independentReflections != m_prevIndependentReflections) {
+      m_resetHistory = true;
+      m_prevIndependentReflections = independentReflections;
+    }
+
     // Force history reset on sparse rendering sampling rate change, so the image converges at the new rate from scratch
     const float sparseRenderingSamplingRate = m_common->metaSparseRendering().getSamplingRate();
     if (sparseRenderingSamplingRate != m_prevSparseRenderingSamplingRate) {
@@ -1117,6 +1123,7 @@ namespace dxvk {
     constants.enableSeparatedDenoisers = RtxOptions::denoiseDirectAndIndirectLightingSeparately();
     constants.enableCalculateVirtualShadingNormals = RtxOptions::useVirtualShadingNormalsForDenoising();
     constants.enableViewModelVirtualInstances = RtxOptions::ViewModel::enableVirtualInstances();
+    constants.enableIndependentReflections = RtxOptions::independentReflections();
     constants.enablePSRR = RtxOptions::enablePSRR();
     constants.enablePSTR = RtxOptions::enablePSTR();
     constants.enablePSTROutgoingSplitApproximation = RtxOptions::enablePSTROutgoingSplitApproximation();
@@ -1235,6 +1242,7 @@ namespace dxvk {
     constants.enableNrc = nrc.isFrameReady();
     constants.offlineReferenceAccumulation = RtxOptions::useDenoiserReferenceMode();
     constants.allowNrcTraining = NeuralRadianceCache::NrcOptions::trainCache();
+    constants.enableDLSSRR = useRR;
     const auto sceneOrigin = getSceneManager().getSceneOrigin();
     nrc.setRaytraceArgs(constants, sceneOrigin);
 
@@ -1372,11 +1380,11 @@ namespace dxvk {
     constants.clearColorNormal = getSceneManager().getGlobals().clearColorNormal;
 
     // DLSS-RR
-    constants.enableDLSSRR = useRR;
     constants.setLogValueForDisocclusionMaskForDLSSRR = DxvkRayReconstruction::enableDisocclusionMaskBlur();
     constants.invalidateHistoryForAnimatedWater = DxvkRayReconstruction::invalidateHistoryForAnimatedWater();
     constants.water = m_common->waterSimulation().shaderArgs(sceneOrigin.x, RtxOptions::zUp() ? 0 : sceneOrigin.y);
-    if ((constants.enablePSRR || constants.enablePSTR) && getSceneManager().hasSimulatedWater()) {
+    if ((constants.enablePSRR || constants.enablePSTR || constants.enableIndependentReflections) &&
+        getSceneManager().hasSimulatedWater()) {
       constants.waterOpticsMode = GBUFFER_WATER_OPTICS_INTERFACE;
       if (useRR) {
         constants.waterOpticsMode |= GBUFFER_WATER_OPTICS_RECORD;

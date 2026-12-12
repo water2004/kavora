@@ -4,8 +4,8 @@
 
 #include "rtx/utility/packing.slangh"
 
-// The host selects one attenuation encoding for the whole frame. The inactive
-// camera path preserves the precision and cost of the ordinary UNORM storage.
+// The host selects one attenuation encoding for the whole frame. Ordinary bounded
+// paths retain the precision of UNORM storage.
 uint packSceneAttenuation(float3 value, bool hdr) {
   if (!hdr) {
     return colorToR11G11B10(value);

@@ -38,14 +38,32 @@ public struct OpticalDirectMaterial
   static const uint materialDataMask = 0x0300ffffu;
   static const uint playerMaskShift = 20;
   static const uint companionPom = 1u << 28;
+  static const uint cacheReflection = 1u << 29;
   static const uint reflected = 1u << 30;
   static const uint transmitted = 1u << 31;
+  // The subsurface measurement is non-negative, leaving its half-float sign bit free.
+  static const uint cacheTransmission = 1u << 15;
 
-  public bool complete() { return (words.x & (reflected | transmitted)) == (reflected | transmitted); }
+  public bool canShadeBoth(bool primaryMiss, bool secondaryMiss, bool independent)
+  {
+    const uint present = (primaryMiss ? 0u : transmitted) | (secondaryMiss ? 0u : reflected);
+    return present != 0u && (words.x & present) == present &&
+      (independent || present == (reflected | transmitted));
+  }
 
-  [mutating] public void setReceiver(bool transmission, float shadowOffset)
+  public uint queryMask()
+  {
+    return ((words.y & cacheTransmission) != 0 ? 1u : 0u) | ((words.x & cacheReflection) != 0 ? 2u : 0u);
+  }
+
+  [mutating] public void setReceiver(bool transmission, float shadowOffset, bool cacheable)
   {
     words.x |= transmission ? transmitted : reflected;
+    if (cacheable)
+    {
+      words.x |= transmission ? 0u : cacheReflection;
+      words.y |= transmission ? cacheTransmission : 0u;
+    }
     if (!transmission)
     {
       words.y = (words.y & 0xffffu) | (f32tof16(shadowOffset) << 16);
@@ -55,20 +73,21 @@ public struct OpticalDirectMaterial
   [mutating] public void setOther(uint opaqueData, PolymorphicSurfaceMaterialInteraction material, uint8_t objectMask, bool usesPom)
   {
     // The ordinary opaque layout uses bits 16..23 for emission. PSR has already integrated emission.
-    words.x = (words.x & (reflected | transmitted)) | (opaqueData & materialDataMask) | (uint(material.bdata1) << 16) |
+    words.x = (words.x & (cacheReflection | reflected | transmitted)) | (opaqueData & materialDataMask) | (uint(material.bdata1) << 16) |
       (uint(objectMask & OBJECT_MASK_ALL_PLAYER_MODEL) << playerMaskShift) | (usesPom ? companionPom : 0u);
-    words.y = (words.y & 0xffff0000u) | f32tof16(material.fdata5);
+    words.y = (words.y & 0xffff8000u) | (f32tof16(material.fdata5) & 0x7fffu);
     words.zw = uint2(material.i32data0, material.i32data1);
   }
 
   public uint opaqueData() { return words.x & materialDataMask; }
   public uint8_t otherObjectMask() { return uint8_t((words.x >> playerMaskShift) & OBJECT_MASK_ALL_PLAYER_MODEL); }
   public bool otherUsesPom() { return (words.x & companionPom) != 0; }
+  public bool hasReflection() { return (words.x & reflected) != 0; }
   public float reflectionShadowOffset() { return f16tof32(words.y >> 16); }
 
   public void restoreSubsurface(inout PolymorphicSurfaceMaterialInteraction material)
   {
-    material.fdata5 = f16tof32(words.y & 0xffffu);
+    material.fdata5 = f16tof32(words.y & 0x7fffu);
     material.bdata1 = uint8_t(words.x >> 16);
     material.bdata2 = 0;
     material.i32data0 = words.z;

@@ -15,6 +15,12 @@ bool validRRSpecularMotion(float2 motion)
   return all(abs(motion) < kRRSpecularMotionPending);
 }
 
+// The legacy virtual-surface path marks unmatched endpoints out of bounds.
+float2 rejectedRRSpecularMotion(Camera camera)
+{
+  return float2(-2.0f * camera.resolution.x, 0.0f);
+}
+
 // Extend the primary camera ray by the specular hit distance for a locally planar reflector.
 float2 estimateRRSpecularMotion(Camera camera, uint2 pixel, float viewZ, float hitDistance, float2 primaryMotion)
 {

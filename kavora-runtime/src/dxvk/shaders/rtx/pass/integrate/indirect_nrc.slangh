@@ -36,6 +36,13 @@ NrcProgressState updateNrcOnHit(
 
 #if ENABLE_NRC
 
+  // The camera record can already belong to the cached optical companion.
+  // Training always has a separate reservation and still visits these hits.
+  if (!pathState.writeFinalPathInfo)
+  {
+    return NrcProgressState::Continue;
+  }
+
   const vec3 prevThroughput = pathState.throughput;
 
   nrcProgressState = Nrc::updateNrcOnHit(pathState.pixelCoordinate, pathState.nrcPixelIndex, pathState.isNrcUpdate,
@@ -100,6 +107,7 @@ void initNrc(
   inout PathState pathState,
   u16vec2 compactedRadianceCoordinate,
   bool isNrcUpdate,
+  bool allowCameraQuery,
   GeometryFlags geometryFlags,
   float firstSampledSolidAnglePdf,
   bool firstSampledLobeIsOpacityTransmission)
@@ -132,7 +140,7 @@ void initNrc(
 
   // Gbuffer pass writes out final path info for query paths with NrcProgressState::TerminateImmediately on primary hit,
   // and we don't pass all the data needed to do so from GBuffer pass, so disable duplicatively writing it again
-  pathState.writeFinalPathInfo = isNrcUpdate || prevHitNrcProgressState != NrcProgressState::TerminateImmediately;
+  pathState.writeFinalPathInfo = isNrcUpdate || (allowCameraQuery && prevHitNrcProgressState != NrcProgressState::TerminateImmediately);
 
   if (isNrcUpdate)
   {

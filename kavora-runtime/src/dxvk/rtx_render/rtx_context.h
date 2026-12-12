@@ -265,6 +265,7 @@ namespace dxvk {
     CaptureTerminationGuard m_captureTerminationGuard;
     uint32_t m_framesWithoutValidScene = 0;
     bool m_prevReferenceAccumulation = false;
+    bool m_prevIndependentReflections = false;
     float m_prevSparseRenderingSamplingRate = 1.0f;
 
     DxvkRaytracingInstanceState m_rtState;

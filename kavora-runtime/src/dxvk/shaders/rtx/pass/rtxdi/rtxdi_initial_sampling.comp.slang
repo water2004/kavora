@@ -30,6 +30,7 @@
 
 #define USE_32BIT_RAY_DIRECTION 1
 #define RAB_HAS_CURRENT_GBUFFER 1
+#define RAB_REQUIRE_CAMERA_SURFACE_HISTORY 1
 #define RAB_HAS_RTXDI_RESERVOIRS 1
 #define RTXDI_DEFER_INITIAL_VISIBILITY 1
 
@@ -68,6 +69,10 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
   RAB_Surface surface = RAB_GetGBufferSurface(pixelCoordinate, false, int2(compactedCoordinate));
   if (!RAB_IsSurfaceValid(surface))
   {
+    if (cb.enableIndependentReflections)
+    {
+      RAB_StoreReservoir(RTXDI_EmptyReservoir(), pixelCoordinate, RTXDI_GetTemporalOutputPage());
+    }
     return;
   }
 

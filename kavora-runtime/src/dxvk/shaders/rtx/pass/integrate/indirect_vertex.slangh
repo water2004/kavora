@@ -162,11 +162,18 @@ void integratePathVertex(
 
     if (pathState.bounceIteration == 1)
     {
+      // Cutout traversal advances the origin without sampling a new lobe.
+      // MIS and NRC need the distance from the original scattering vertex.
+      pathState.segmentHitDistance += float(pathState.firstBounceHitDistance);
       pathState.firstBounceHitDistance = float16_t(min(float16Max, pathState.segmentHitDistance));
     }
   }
   else if (!pathState.continueResolving)
   {
+    if (pathState.bounceIteration == 1)
+    {
+      pathState.firstBounceHitDistance = kEmptyPixelHitDistance;
+    }
     // Apply sky radiance on miss
     // Note: True misses going out into infinity will have no hit in the ray interaction and the continue resolving flag set to false. This is in contrast to misses
     // which may require further resolving which may be needed in cases of skipping specific pieces of geometry while still wishing to continue traversal.
@@ -358,7 +365,7 @@ void integratePathVertex(
     if (isOpaqueMaterial)
     {
       LightSample lightSample;
-      float invSelectionPdf;
+      float invSelectionPdf = 0.0f;
       bool lightSampleValid = false;
       bool isWithinGbuffer = false;
       // Only steal rtxdi sample on rough surfaces with weak specular lobe, otherwise specular highlight will get lost.
@@ -415,7 +422,9 @@ void integratePathVertex(
         pathState.neeCacheCellOffset = NEECache.pointToOffset(surfaceInteraction.position, surfaceInteraction.geometryNormal, jitter);
       }
 
-      if (!isWithinGbuffer)
+      // Detached cameras deliberately publish an empty RTXDI reservoir.
+      // Only fall back when no light was drawn, never reroll a zero contribution.
+      if (lightIdx == kInvalidLightIdx)
       {
         if (NEE_CACHE_ENABLE && cb.neeCacheArgs.enable && cb.neeCacheArgs.enableAnalyticalLight)
         {

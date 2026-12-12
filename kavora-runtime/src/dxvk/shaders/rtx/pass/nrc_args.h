@@ -44,7 +44,7 @@ struct NrcArgs {
   uint updateAllowRussianRoulette;
 
   vec2 activeTrainingDimensions;
-  vec2 rcpActiveTrainingDimensions;
+  vec2 renderToCacheOrigin; // XZ translation into the SDK's persistent frame.
 
   vec2 queryToTrainingCoordinateSpace;
   vec2 trainingToQueryCoordinateSpace;
@@ -57,6 +57,12 @@ struct NrcArgs {
 
   uint boostEmissives;
   uint wrapPositionsToSceneBounds;
-  uint pad1;
-  uint pad2;
+  uint opticalQueryLimit; // Camera records available after reserving training. Zero disables optical queries.
+  uint padding;
 };
+
+// Transient, shared by all GBuffer dispatches and direct integration within one frame.
+#define NRC_OPTICAL_FINITE_PAIRS 0u
+#define NRC_OPTICAL_PRIMARY_MISSES 1u
+#define NRC_OPTICAL_NEXT_RANK 2u
+#define NRC_OPTICAL_DEMAND_WORDS 3u

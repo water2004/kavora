@@ -41,7 +41,7 @@ static const vec3 albedoThreshold = vec3(1.0f / 256.0f);
 static const vec3 baseReflectivityThreshold = vec3(1.0f / 256.0f);
 // Note: Threshold value to use for considering the roughness (not the perceptual roughness) zero or non-zero for some calculations.
 // Must be greater than materialMinimumRoughness in the BRDF helpers as all roughnesses will be clamped to at minimum this value.
-static const float roughnessThreshold = float(0.001f);
+public static const float kMaxDiracReflectionRoughness = 0.001f;
 
 // All specular consumers use the same compile-time thin-film policy.
 [ForceInline]
@@ -71,7 +71,7 @@ public SurfaceMaterialInteractionLobeInformation opaqueSurfaceMaterialInteractio
   surfaceMaterialInteractionLobeInformation.specularTransmissionPresent = false;
 
   surfaceMaterialInteractionLobeInformation.specularReflectionDirac =
-    opaqueSurfaceMaterialInteraction.isotropicRoughness < roughnessThreshold;
+    opaqueSurfaceMaterialInteraction.isotropicRoughness < kMaxDiracReflectionRoughness;
   surfaceMaterialInteractionLobeInformation.specularTransmissionDirac = false;
 
   return surfaceMaterialInteractionLobeInformation;
@@ -626,7 +626,8 @@ public float opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
   OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
   OpaqueLobeSampling lobeSampling,
   vec3 viewDirection,
-  vec3 inputDirection)
+  vec3 inputDirection,
+  float diffuseSolidAnglePdf)
 {
   // Return the average of all the lobe PDFs
   // Note: Only lobes which are possible and specifically involved in reflections are included
@@ -639,7 +640,6 @@ public float opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
     opaqueSurfaceMaterialInteraction, viewDirection, lobeSampling,
     diffuseReflectionProbability, specularReflectionProbability, opacityTransmissionProbability, diffuseTransmissionProbability);
 
-  const float diffuseSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcDiffuseReflectionSolidAnglePdf(opaqueSurfaceMaterialInteraction, viewDirection, inputDirection);
   const float specularSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcSpecularReflectionSolidAnglePdf(opaqueSurfaceMaterialInteraction, viewDirection, inputDirection);
   const float diffuseTransmissionSolidAnglePdf = opaqueSurfaceMaterialInteractionCalcDiffuseTransmissionSolidAnglePdf(opaqueSurfaceMaterialInteraction, viewDirection, inputDirection);
 

@@ -658,6 +658,9 @@ namespace dxvk {
                args.minValue = 0.0f, args.maxValue = 1.0f);
 
     // PSR Options
+    RTX_OPTION_ENV("rtx.experimental", bool, independentReflections, false, "RTX_INDEPENDENT_REFLECTIONS",
+      "Use the first optical interface for Ray Reconstruction guides on non-planar and mixed materials, and integrate their reflection and transmission separately.");
+
     RTX_OPTION("rtx", bool, enablePSRR, true,
                "A flag to enable or disable reflection PSR (Primary Surface Replacement).\n"
                "When enabled this feature allows higher quality mirror-like reflections in special cases by replacing the G-Buffer's surface with the reflected surface.\n"

@@ -22,8 +22,9 @@ OpaqueCutoutSample filteredOpticalCutout(uint textureIndex, uint samplerIndex, S
   float2 uvAtHit, float2 dx, float2 dy, float4 bounds)
 {
   const bool temporalReconstruction = cb.enableDLSSRR != 0u;
-  // The mirrored RR taps stay within 3/16 of the jittered hit on each screen axis.
-  const float2 extent = (temporalReconstruction ? 3.0f / 16.0f : 0.5f) * (abs(dx) + abs(dy));
+  const float2 spacing = opticalCutoutTapSpacing(cb.upscaleFactor);
+  const float2 radius = temporalReconstruction ? 3.0f * spacing : float2(0.5f);
+  const float2 extent = radius.x * abs(dx) + radius.y * abs(dy);
   float2 jitter;
   if (!all(isfinite(extent)) || !all(isfinite(bounds)) || !isfinite(vertexAlpha) ||
       !opticalCutoutRayJitter(cb.camera.viewToProjection, cb.camera.viewToProjectionJittered,
@@ -66,7 +67,7 @@ OpaqueCutoutSample filteredOpticalCutout(uint textureIndex, uint samplerIndex, S
   [unroll]
   for (uint tap = 0; tap < 8; ++tap)
   {
-    const float2 offset = opticalCutoutTapOffset(tap, jitter, temporalReconstruction);
+    const float2 offset = opticalCutoutTapOffset(tap, jitter, temporalReconstruction, spacing);
     const float2 uv = atlas.wrap(center + offset.x * dx + offset.y * dy);
     const OpaqueCutoutSample sample = opticalCutoutPoint(textureIndex, samplerIndex, surface, vertexAlpha, uv);
     if (sample.coverage > 0.0f)

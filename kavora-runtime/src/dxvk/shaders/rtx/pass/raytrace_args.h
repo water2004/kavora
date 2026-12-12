@@ -272,7 +272,7 @@ struct RaytraceArgs {
   vec3 clearColorNormal;
   float clearColorDepth;
 
-  float2 upscaleFactor;   // Displayed(upscaled) / RT resolution
+  float2 upscaleFactor;   // RT resolution / displayed (upscaled) resolution
   uint32_t clearColorPicking;
 
   uint enableDLSSRR;
@@ -345,8 +345,7 @@ struct RaytraceArgs {
   float rtxdiDisocclusionFrames;
 
   uint enableDemodulateRoughness;
-  // Explicit padding keeps the scalar shader layout aligned at WaterSurfaceArgs.
-  uint waterAlignmentPadding;
+  uint enableIndependentReflections;
   uint enableReplaceDirectSpecularHitTWithIndirectSpecularHitT;
   uint enableSeparatedDenoisers;
 
@@ -459,6 +458,17 @@ struct RaytraceArgs {
 #ifdef __cplusplus
 static_assert(sizeof(RaytraceArgs) % 16 == 0, "RaytraceArgs must preserve constant-buffer alignment");
 #endif
+
+// Nested dielectric paths can carry inverse-probability weights above one.
+#ifdef __cplusplus
+inline bool usesHdrAttenuation(const RaytraceArgs& args) {
+#else
+[ForceInline]
+bool usesHdrAttenuation(ConstantBuffer<RaytraceArgs> args)
+{
+#endif
+  return args.enableRaytracedRenderTarget || args.enableIndependentReflections;
+}
 
 // Participating camera media need scene endpoints for the column pass.
 #ifdef __cplusplus

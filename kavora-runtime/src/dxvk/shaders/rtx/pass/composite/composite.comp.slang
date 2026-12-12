@@ -24,6 +24,7 @@ import "rtx/pass/cloud_parameters.slang";
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/cloud_sky.slang";
 #include "rtx/pass/composite/composite_bindings.slangh"
+#include "rtx/pass/nrc/nrc_optical_receiver.slangh"
 
 #include "rtx/pass/composite/composite_args.h"
 #include "rtx/pass/composite/composite.slangh"
@@ -295,13 +296,33 @@ void loadInputRadiance(
   // Shared radiance (emissive + pre-attenuated layers) is addressed by pixel in every mode.
   sharedRadiance = vec3(SharedRadianceRG[pixelCoordinate].xy, SharedRadianceB[pixelCoordinate]);
 
+  uint replaced = 0;
+  if (pixelIsActive && cb.resolveOpticalNrc && geometryFlags.pairedOpticalDirect)
+  {
+    const uint4 receiverRadiance = OpticalReceiverData[compactedCoordinate];
+    if ((receiverRadiance.w & kOpticalResolved) != 0)
+    {
+      const float samplingRate = cb.sparseRenderingArgs.mode == SparseRenderingMode::Off
+        ? 1.0f : cb.sparseRenderingArgs.pixelSamplingRate;
+      sharedRadiance += asfloat(receiverRadiance.xyz) / samplingRate;
+      if ((receiverRadiance.w & kOpticalFullRadiance) != 0)
+      {
+        replaced = receiverRadiance.w & kOpticalReceivers;
+      }
+    }
+  }
+
   // Inactive pixels take default flags with no secondary surface, so this returns zero there.
-  remodulatedTotalSecondaryRadiance = loadSecondaryRadiance(
-    compactedCoordinate, geometryFlags,
-    secondaryAlbedo, secondarySpecularAlbedo, secondaryAttenuation);
+  remodulatedTotalSecondaryRadiance = vec3(0);
+  if (!opticalReceiverCached(replaced, false))
+  {
+    remodulatedTotalSecondaryRadiance = loadSecondaryRadiance(
+      compactedCoordinate, geometryFlags,
+      secondaryAlbedo, secondarySpecularAlbedo, secondaryAttenuation);
+  }
 
   remodulatedTotalPrimaryRadiance = vec3(0);
-  if (pixelIsActive)
+  if (pixelIsActive && !opticalReceiverCached(replaced, true))
   {
     remodulatedTotalPrimaryRadiance = loadPrimaryRadiance(
       compactedCoordinate, geometryFlags,
@@ -386,7 +407,7 @@ void applyAlphaBlendForeground(
       }
       const uint2 prefix = AlphaBlendTransport[pixelCoordinate];
       const float3 scattered = unpackSceneAttenuation(prefix.x, true);
-      const float3 transmitted = unpackSceneAttenuation(prefix.y, cb.enableRaytracedRenderTarget);
+      const float3 transmitted = unpackSceneAttenuation(prefix.y, cb.hdrAttenuation);
       alphaBlendOutput = (scattered + transmitted * alphaBlendOutput) * (1.0f - backgroundAlpha);
 
       // No sparse compensation scaling: alphaBlendOutput is already a dense per-pixel signal.
@@ -491,13 +512,13 @@ vec4 compositeResult(
   vec3 secondarySpecularAlbedo = vec3(0);
   if (geometryFlags.secondarySurfaceMask)
   {
-    secondaryAttenuation = unpackSceneAttenuation(imageLoad(SecondaryAttenuation, ivec2(compactedCoordinate)), cb.enableRaytracedRenderTarget);
+    secondaryAttenuation = unpackSceneAttenuation(imageLoad(SecondaryAttenuation, ivec2(compactedCoordinate)), cb.hdrAttenuation);
     secondaryAlbedo = SecondaryAlbedo[compactedCoordinate].xyz;
     secondarySpecularAlbedo = SecondarySpecularAlbedo[compactedCoordinate].xyz;
   }
   if (pixelIsActive)
   {
-    primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], cb.enableRaytracedRenderTarget);
+    primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[compactedCoordinate], cb.hdrAttenuation);
     primaryAlbedo = PrimaryAlbedo[compactedCoordinate].xyz;
     primarySpecularAlbedo = PrimarySpecularAlbedo[compactedCoordinate].xyz;
     perceptualRoughness = PrimaryVirtualWorldNormalPerceptualRoughness[compactedCoordinate].w;

@@ -33,7 +33,14 @@ public float2 opticalCutoutPixelCenter(float2 hitUv, float2 dx, float2 dy, float
   return hitUv - jitter.x * dx - jitter.y * dy;
 }
 
-public float2 opticalCutoutTapOffset(uint tap, float2 jitter, bool temporalReconstruction)
+// A projected gradient spans one input pixel. Stratify one reconstructed
+// pixel around the current sample; use the same support for the atlas test.
+public float2 opticalCutoutTapSpacing(float2 renderToDisplay)
+{
+  return min(renderToDisplay, 1.0f) * (1.0f / 8.0f);
+}
+
+public float2 opticalCutoutTapOffset(uint tap, float2 jitter, bool temporalReconstruction, float2 spacing)
 {
   if (temporalReconstruction)
   {
@@ -41,7 +48,7 @@ public float2 opticalCutoutTapOffset(uint tap, float2 jitter, bool temporalRecon
     // at the pixel edges keeps them local and preserves uniform coverage over time.
     const float2 magnitude = (tap & 4u) != 0 ? float2(3.0f, 1.0f) : float2(1.0f, 3.0f);
     const float2 signs = float2((tap & 1u) != 0 ? -1.0f : 1.0f, (tap & 2u) != 0 ? -1.0f : 1.0f);
-    const float2 position = jitter + signs * magnitude / 16.0f;
+    const float2 position = jitter + signs * magnitude * spacing;
     return 0.5f - abs(1.0f - abs(position + 0.5f));
   }
 

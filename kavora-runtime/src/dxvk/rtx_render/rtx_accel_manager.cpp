@@ -1734,7 +1734,7 @@ namespace dxvk {
         // Split instance geometry need to have their first index offset set in their corresponding surface instances
         currentSurface.firstIndex += m_reorderedSurfacesFirstIndexOffset[i];
         // The material table is laid out per surface, so the material index equals the surface index
-        currentSurface.writeGPUData(surfacesGPUData.data(), dataOffset, i, timeUs, i);
+        currentSurface.writeGPUData(surfacesGPUData.data(), dataOffset, i, timeUs, i, currentInstance.getCacheIdentity());
         currentSurface.firstIndex -= m_reorderedSurfacesFirstIndexOffset[i];
       }
 

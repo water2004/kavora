@@ -71,7 +71,7 @@ struct RayReconstructionArgs {
   float upscalerRoughnessDemodulationOffset;
   uint debugView;
 
-  uint enableRaytracedRenderTarget;
+  uint hdrAttenuation;
   uint frameIdx;
   float rcpSquaredDisocclusionMaskBlurGaussianWeightSigma;
   uint enableDisocclusionMaskBlur;

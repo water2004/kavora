@@ -251,7 +251,7 @@ void preprocessInputsForRR(uint2 pixelCoordinate)
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixelCoordinate, SharedFlags);
   const bool hasSecondary = geometryFlags.hasSecondarySurface();
 
-  const vec3 primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
+  const vec3 primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], cb.hdrAttenuation);
   const float primaryRoughness = PrimaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
   const vec3 primaryTint = rrPathTint(primaryAttenuation);
   vec3 specularGuide = PrimarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(primaryRoughness) * primaryTint;
@@ -261,7 +261,7 @@ void preprocessInputsForRR(uint2 pixelCoordinate)
     const float secondaryRoughness = SecondaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
     specularGuide += rrReflectedAlbedo(SecondaryAlbedo[pixelCoordinate].rgb,
       SecondarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(secondaryRoughness),
-      unpackSceneAttenuation(SecondaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget));
+      unpackSceneAttenuation(SecondaryAttenuation[pixelCoordinate], cb.hdrAttenuation));
   }
 
   PrimarySpecularAlbedo[pixelCoordinate] = vec4(specularGuide, 0.0f);
@@ -272,6 +272,16 @@ bool resolveOpticalGuide(uint2 pixel, uint4 guide)
   if (!cb.enableOpticalGuide)
   {
     return false;
+  }
+
+  if (hasIndependentOpticalGuide(guide))
+  {
+    PrimaryAlbedo[pixel] = vec4(unpackOpticalGuideColor(guide.z), 1.0f);
+    PrimarySpecularAlbedo[pixel] = vec4(unpackOpticalGuideColor(guide.w), 0.0f);
+    ResolvedMotion[pixel] = InMotionVector[pixel];
+    DisocclusionMaskOutput[pixel] = cb.enableDisocclusionMaskBlur
+      ? convertBlurredDisocclusionMaskForRRUse(DisocclusionMask[pixel]) : DisocclusionMask[pixel];
+    return true;
   }
 
   if (hasWaterOpticalGuide(guide))
@@ -314,7 +324,8 @@ void main(uint2 threadId : SV_DispatchThreadID)
   const float2 foreground = cb.useCameraFogGuide ? ResolvedMotion[pixelCoordinate] : float2(0);
 
   const uint4 opticalGuide = cb.enableOpticalGuide ? ReflectionGuide[pixelCoordinate] : uint4(0u);
-  if (!hasWaterOpticalGuide(opticalGuide) && cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
+  if (!hasWaterOpticalGuide(opticalGuide) && !hasIndependentOpticalGuide(opticalGuide) &&
+      cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
   {
     // Dense material inputs still need preprocessing for ordinary and non-water PSR hits.
     preprocessInputsForRR(pixelCoordinate);
@@ -334,9 +345,13 @@ void main(uint2 threadId : SV_DispatchThreadID)
 
   if (foreground.x > 0.0f)
   {
-    // Unit-white response of the common weather medium, followed by the chosen layer.
+    // Independent diffuse responses already include camera transmittance.
+    // Add the weather medium's unit-white scattering once, on the diffuse channel.
     const float4 background = PrimaryAlbedo[pixelCoordinate];
-    PrimaryAlbedo[pixelCoordinate] = float4((1.0f - foreground.x) * background.rgb + foreground.y, background.a);
+    const float3 diffuse = hasIndependentOpticalGuide(opticalGuide)
+      ? saturate(background.rgb + foreground.y)
+      : (1.0f - foreground.x) * background.rgb + foreground.y;
+    PrimaryAlbedo[pixelCoordinate] = float4(diffuse, background.a);
   }
   writeDebugViewOutputs(pixelCoordinate);
 }

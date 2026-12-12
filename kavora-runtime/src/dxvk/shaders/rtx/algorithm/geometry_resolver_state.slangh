@@ -353,7 +353,7 @@ struct GeometryPSRResolverState : IBasePayloadState
 
   // Note: Indicates if this invocation is dealing with what is to be considered a "primary" surface, versus a secondary
   // one, and thus should output to the primary set of buffers.
-  property bool primarySurface 
+  property bool primaryLightingSlot
   {
     get { return packedFlagGet(_encodedFlags, 1 << 2); }
     set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 2, newValue); }
@@ -423,6 +423,13 @@ struct GeometryPSRResolverState : IBasePayloadState
     set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 12, newValue); }
   }
 
+  // The path contributes radiance without projecting its terminal surface into the interface guide.
+  property bool independentOptics
+  {
+    get { return packedFlagGet(_encodedFlags, 1 << 13); }
+    set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 13, newValue); }
+  }
+
   property bool directionAltered
   {
       get { return false; }
@@ -483,7 +490,7 @@ GbufferPSRData packPSRData(Ray sampledRay, uint mediumState, f16vec3 attenuation
     (mediumState & mediumStateMask) |
     (portalSpaceBits << mediumStateBitCount) |
     (objectMaskDynBits << (mediumStateBitCount + 2));
-  psrData.attenuation = packSceneAttenuation(attenuation, cb.enableRaytracedRenderTarget);
+  psrData.attenuation = packSceneAttenuation(attenuation, usesHdrAttenuation(cb));
   psrData.encodedAccumulatedRotation = packFloat4x16(accumulatedRotation);
   return psrData;
 }
@@ -493,7 +500,7 @@ void unpackPSRData(GbufferPSRData psrData, inout GeometryPSRResolverState geomet
 {
   geometryPSRResolverState.origin = uintBitsToFloat(psrData.origin);
   geometryPSRResolverState.direction = snorm2x16ToSphereDirection(psrData.encodedDirection);
-  geometryPSRResolverState.attenuation = unpackSceneAttenuation(psrData.attenuation, cb.enableRaytracedRenderTarget);
+  geometryPSRResolverState.attenuation = unpackSceneAttenuation(psrData.attenuation, usesHdrAttenuation(cb));
   geometryPSRResolverState.accumulatedRotation = unpackFloat4x16(psrData.encodedAccumulatedRotation);
   geometryPSRResolverState.mediumState = psrData.mediumStateAndGeometryFlags & mediumStateMask;
   geometryPSRResolverState.insideMedium = geometryPSRResolverState.mediumState != SURFACE_INDEX_INVALID;

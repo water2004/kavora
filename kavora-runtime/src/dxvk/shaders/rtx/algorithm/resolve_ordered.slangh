@@ -386,7 +386,8 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
     prepareMaterial = !stochastic && (isRaytracedRenderTarget || opaqueHit ||
       (!approximate && !(opacity <= cb.resolveTransparencyThreshold)) ||
       !resolveVertexState.continueResolving || forceFirstHit);
-    pomOpaqueSurfaceEncountered = !isRaytracedRenderTarget && opaqueHit && opaqueSurfaceMaterial.hasValidDisplacement();
+    pomOpaqueSurfaceEncountered = !isRaytracedRenderTarget && opaqueHit &&
+      (materialSample.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_HEIGHT_TEXTURE) != 0;
   }
   else if (SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK & SURFACE_MATERIAL_RESOLVE_TYPE_TRANSLUCENT &&
            polymorphicType == surfaceMaterialTypeTranslucent)
