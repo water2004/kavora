@@ -232,12 +232,29 @@ struct NEECacheUtils
 
   static LightSample calculateLightSampleFromCandidate(
     int surfaceIndex, inout int primitiveIndex, int range, StructuredBuffer<uint> PrimitiveIDPrefixSumBuffer, vec3 uvw, float trianglePdf, vec3 shadingPosition, float coneRadius, float spreadAngle,
-    out float triangleArea, bool useSolidAnglePdf = true, int footprintMode = kFootprintFromRayOrigin)
+    out float triangleArea, bool useSolidAnglePdf = true, int footprintMode = kFootprintFromRayOrigin, bool requireCandidatePdf = false)
   {
     Surface surface = getSurface(surfaceIndex);
 
     int triangleCount = NEECacheUtils.getSurfacePrimitiveCount(surfaceIndex, PrimitiveIDPrefixSumBuffer);
-    if (shouldSampleObject(surface))
+    if (requireCandidatePdf)
+    {
+      // First-bounce MIS can reconstruct probabilities only inside the
+      // candidate range. Cache updates can still explore adjacent triangles.
+      const bool wholeObject = shouldSampleObject(surface);
+      const int count = wholeObject ? triangleCount : range;
+      primitiveIndex = (wholeObject ? 0 : primitiveIndex) + int(uvw.z * count);
+      // Folding an invalid draw onto the last triangle would increase its
+      // probability without a matching change to NEECell.searchCandidate.
+      if (count <= 0 || primitiveIndex >= triangleCount)
+      {
+        triangleArea = 0.0f;
+        LightSample empty = {};
+        return empty;
+      }
+      trianglePdf /= float(count);
+    }
+    else if (shouldSampleObject(surface))
     {
       // Sample the whole object for emissive particles.
       primitiveIndex = int(triangleCount * uvw.z);
@@ -278,7 +295,7 @@ struct NEECacheUtils
     // candidate's base primitiveIndex may have been clamped to the surface
     // edge while its range still extends beyond — causing out-of-bounds
     // vertex reads, degenerate triangles, and zero radiance.
-    if (cb.neeCacheArgs.enableReshuffleResilience)
+    if (!requireCandidatePdf && cb.neeCacheArgs.enableReshuffleResilience)
     {
       primitiveIndex = min(primitiveIndex, triangleCount - 1);
     }

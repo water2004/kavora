@@ -453,8 +453,18 @@ void sampleAndStoreIndirectRayPathSample(
     firstRayPathSampledLobe == opaqueLobeTypeOpacityTransmission;
   indirectSampleData.store(compactedCoordinate, aliasedData2.IndirectFirstSampledLobeData);
 
+  // The straight-through opacity lobe is a discrete event. A triangle
+  // sampled in solid angle cannot compete with it, even on a paired hit.
+  const bool neeCacheEnabled = cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
+  const bool usesNeeCache = neeCacheEnabled && (geometryFlags.primarySelectedIntegrationSurface || usesOpticalReceiverNee) &&
+    materialType == surfaceMaterialTypeOpaque && !indirectSampleData.firstSampledLobeIsOpacityTransmission;
   float totalPdf = 0;
-  if (polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
+  if (usesNeeCache && firstRayPathSampledLobe == opaqueLobeTypeDiffuseTransmission)
+  {
+    // Only this continuous lobe samples the back hemisphere.
+    totalPdf = firstSampledLobePdf * firstSampledSolidAnglePdf;
+  }
+  else if (usesNeeCache)
   {
     const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction = opaqueSurfaceMaterialInteractionCreate(primaryPolymorphicSurfaceMaterialInteraction);
     float diffuseProposalPdf = 0.0f;
@@ -474,7 +484,6 @@ void sampleAndStoreIndirectRayPathSample(
 #if NEE_CACHE_TOTAL_PROBE > 0x8000
   #error "The first-bounce NEE cache cell must fit in 15 bits"
 #endif
-  const bool neeCacheEnabled = cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
   uint neeCell = 0;
   if (neeCacheEnabled && firstSampledSolidAnglePdf > 0.0f && any(throughput > 0.0f))
   {
@@ -483,9 +492,6 @@ void sampleAndStoreIndirectRayPathSample(
       sampleUniformIntRng(rng)));
   }
 
-  // The paired receiver estimator evaluates first-bounce NEE in either lighting slot.
-  const bool usesNeeCache = neeCacheEnabled && (geometryFlags.primarySelectedIntegrationSurface || usesOpticalReceiverNee) &&
-    materialType == surfaceMaterialTypeOpaque;
   const uint packedNeeData = uint(float16BitsToUint16(float16_t(totalPdf))) | (neeCell << 16) |
     (usesNeeCache ? kFirstBounceNeeCacheMisBit : 0u);
   NeeCacheThreadTask[compactedCoordinate] = uint2(packedNeeData, packedGeometryTBN);
