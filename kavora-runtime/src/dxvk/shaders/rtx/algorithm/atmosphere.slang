@@ -266,11 +266,13 @@ public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightV
   return result;
 }
 
-// The density range owns the quadrature. Checkpoints and cloud composition
-// reuse the same boundaries regardless of the cache's spatial resolution.
+// Anchor the first interval to a metre, then double its width. Moving the
+// distant end of the weather shell through a tangent must not slide nearby
+// quadrature points through the lighting field. Air checkpoints still split
+// the unbounded final interval.
 public float fogGridSpacing(float worldToKilometers)
 {
-  return worldToKilometers > 0.0f ? 0.0005f / worldToKilometers : 0.5f;
+  return worldToKilometers > 0.0f ? 0.001f / worldToKilometers : 1.0f;
 }
 
 struct FogTransportGrid
@@ -278,24 +280,23 @@ struct FogTransportGrid
   uint sampleCount;
   float2 range;
   float baseSpacing;
-  float logStep;
 
   __init(float2 interval, float worldToKilometers, bool litFog)
   {
     range = interval;
     sampleCount = litFog ? 12u : 1u;
     baseSpacing = fogGridSpacing(worldToKilometers);
-    logStep = log2(1.0f + (range.y - range.x) / baseSpacing) / float(sampleCount);
   }
 
   float boundary(uint cell)
   {
-    return cell >= sampleCount ? range.y : range.x + baseSpacing * (exp2(float(cell) * logStep) - 1.0f);
+    if (cell >= sampleCount) return range.y;
+    return min(range.y, range.x + baseSpacing * float((1u << cell) - 1u));
   }
 
   uint cellAt(float t)
   {
-    uint cell = min(uint(log2(1.0f + max(0.0f, t - range.x) / baseSpacing) / max(logStep, 1e-8f)), sampleCount - 1);
+    uint cell = min(uint(log2(1.0f + max(0.0f, t - range.x) / baseSpacing)), sampleCount - 1);
     if (cell > 0 && boundary(cell) > t)
     {
       cell--;
