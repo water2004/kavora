@@ -295,8 +295,10 @@ per Apply. **Transparent Normals** controls the normal maps of both water and
 glass. Subsurface controls cover transmission, single scattering,
 refraction visibility, and diffusion profile scale.
 
-**Waves & Ripples** contains the normal animation rate and independent switches
-for splash ripples, FFT wind waves, droplet rings and floating sludge.
+**Waves & Ripples** includes **Water Surface Normal Map**, enabled by default.
+Turning it off removes the texture ripples while preserving the animation rate.
+Setting the rate to zero keeps the first frame of the texture visible.
+Splash ripples, FFT wind waves, droplet rings and floating sludge have their own switches.
 The three wave strengths default to 1. Zero skips the corresponding GPU simulation work.
 Wind adds two wave scales to horizontal water.
 Rings use the rain strength of the camera's biome and appear around strong

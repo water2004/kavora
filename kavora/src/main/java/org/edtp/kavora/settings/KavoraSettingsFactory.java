@@ -266,7 +266,7 @@ public final class KavoraSettingsFactory {
                 .withStep(UnfocusedFramerateLimit.STEP);
     }
 
-    private static void addWaterSettings(List<KavoraSetting<?>> list, BlockTextureManager textures) {
+    static void addWaterSettings(List<KavoraSetting<?>> list, BlockTextureManager textures) {
         list.add(floatSetting("water.ior", SettingGroup.WATER, "kavora.effect.water.ior", 1, 2.5,
                 textures::getWaterIor, textures::setWaterIor));
         list.add(floatSetting("water.absorptionDistance", SettingGroup.WATER, "kavora.effect.water.absorptionDistance", 0.05, 128,
@@ -286,6 +286,9 @@ public final class KavoraSettingsFactory {
         list.add(floatSetting("water.cameraAbsorptionDistance", SettingGroup.WATER_FOG,
                 "kavora.effect.water.cameraAbsorptionDistance", 0.05, 128,
                 textures::getWaterCameraTransmittanceDistance, textures::setWaterCameraTransmittanceDistance));
+        list.add(KavoraSetting.ofBool("water.normalMap", SettingGroup.WATER_WAVES,
+                "kavora.effect.water.normalMap", "kavora.effect.water.normalMap.tip", true,
+                textures::isWaterNormalMapEnabled, textures::setWaterNormalMapEnabled));
         list.add(KavoraSetting.ofInt("water.animationFps", SettingGroup.WATER_WAVES,
                 "kavora.effect.water.animationFps", "kavora.effect.water.animationFps.tip", 0, 120,
                 textures.getWaterAnimationFps(), textures::getWaterAnimationFps,

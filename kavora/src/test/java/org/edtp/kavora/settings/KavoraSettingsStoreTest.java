@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.edtp.kavora.QualityPreset;
+import org.edtp.kavora.texture.BlockTextureManager;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -304,6 +305,36 @@ class KavoraSettingsStoreTest {
         assertEquals(9, values.get("unknown").getAsInt());
         store.load(settings);
         assertEquals(migrated, Files.readString(file));
+    }
+
+    @Test
+    void waterNormalMapIsIndependentOfAnimationRateAndSurvivesReload(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("kavora.json");
+        Files.writeString(file, """
+                {"version":6,"settings":{"water.animationFps":0}}
+                """);
+        var store = new KavoraSettingsStore(file);
+        var textures = new BlockTextureManager(null);
+        var controls = new ArrayList<KavoraSetting<?>>();
+        KavoraSettingsFactory.addWaterSettings(controls, textures);
+        var settings = new KavoraSettings(controls);
+
+        store.load(settings);
+        assertTrue(textures.isWaterNormalMapEnabled());
+        assertEquals(0, textures.getWaterAnimationFps());
+        assertEquals(SettingGroup.WATER_WAVES, settings.byId("water.normalMap").group());
+
+        textures.setWaterNormalMapEnabled(false);
+        textures.setWaterAnimationFps(36);
+        store.save(settings);
+        settings.resetAll();
+        assertTrue(textures.isWaterNormalMapEnabled());
+        store.load(settings);
+        assertFalse(textures.isWaterNormalMapEnabled());
+        assertEquals(36, textures.getWaterAnimationFps());
+        settings.byId("water.normalMap").reset();
+        assertTrue(textures.isWaterNormalMapEnabled());
+        assertEquals(36, textures.getWaterAnimationFps());
     }
 
     @Test

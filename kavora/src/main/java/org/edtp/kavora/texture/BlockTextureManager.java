@@ -833,6 +833,7 @@ public class BlockTextureManager {
     private float waterTransmittanceG = DEFAULT_WATER_TRANSMITTANCE_G;
     private float waterTransmittanceB = DEFAULT_WATER_TRANSMITTANCE_B;
     private float waterTransmittanceDistance = DEFAULT_WATER_TRANSMITTANCE_DISTANCE;
+    private boolean waterNormalMapEnabled = true;
     private int waterAnimationFps = 20;
     private float waterCameraTransmittance = 0.98f;
     private float waterCameraTransmittanceDistance = 1f;
@@ -928,18 +929,22 @@ public class BlockTextureManager {
     public float getWaterTransmittanceG() { return waterTransmittanceG; }
     public float getWaterTransmittanceB() { return waterTransmittanceB; }
     public float getWaterTransmittanceDistance() { return waterTransmittanceDistance; }
+    public boolean isWaterNormalMapEnabled() { return waterNormalMapEnabled; }
     public int getWaterAnimationFps() { return waterAnimationFps; }
     public float getWaterCameraTransmittance() { return waterCameraTransmittance; }
     public float getWaterCameraTransmittanceDistance() { return waterCameraTransmittanceDistance; }
 
     private MaterialInfo waterSurfaceInfo() {
-        return MaterialInfo.builder()
+        MaterialInfo.Builder material = MaterialInfo.builder()
                 .albedoTexture(waterWhiteTexture.getHandle())
-                .normalTexture(waterNormalHandle)
-                .filterMode(1)
-                .spriteSheetRow(10)
-                .spriteSheetCol(12)
-                .spriteSheetFps(waterAnimationFps)
+                .filterMode(1);
+        if (waterNormalMapEnabled) {
+            material.normalTexture(waterNormalHandle)
+                    .spriteSheetRow(10)
+                    .spriteSheetCol(12)
+                    .spriteSheetFps(waterAnimationFps);
+        }
+        return material
                 .translucentExt(MaterialInfoTranslucentEXT.builder()
                         .refractiveIndex(waterIor)
                         .transmittanceColor(waterTransmittanceR, waterTransmittanceG, waterTransmittanceB)
@@ -1102,6 +1107,11 @@ public class BlockTextureManager {
         atlasMaterialsSSS[layerType] = createAtlasOpaqueMaterial(layerType, atlasNormalTex,
                 atlasHeightTex, atlasRoughnessMetallicTex, atlasEmissive, atlasSssTex,
                 atlasSssAlbedoTex);
+    }
+
+    public void setWaterNormalMapEnabled(boolean enabled) {
+        waterMaterialsDirty |= waterNormalMapEnabled != enabled;
+        waterNormalMapEnabled = enabled;
     }
 
     public void setWaterAnimationFps(int fps) {

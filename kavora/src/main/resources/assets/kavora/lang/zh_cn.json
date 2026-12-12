@@ -114,6 +114,8 @@
   "kavora.effect.water.green.tip": "在水消光距离处绿色光的透过率。",
   "kavora.effect.water.blue": "水透射蓝色",
   "kavora.effect.water.blue.tip": "在水消光距离处蓝色光的透过率。",
+  "kavora.effect.water.normalMap": "水面法线贴图",
+  "kavora.effect.water.normalMap.tip": "为倒影和折射添加细小波纹。关闭后仍保留风浪、雨滴和水面交互产生的涟漪。",
   "kavora.effect.water.animationFps": "水面动画速率",
   "kavora.effect.water.animationFps.tip": "水面法线动画的每秒帧数，零会固定在第一帧。",
   "kavora.effect.water.cameraTransmittance": "水下介质透射率",

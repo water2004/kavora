@@ -114,6 +114,8 @@
   "kavora.effect.water.green.tip": "Green-channel light transmission at the water optical distance.",
   "kavora.effect.water.blue": "Water Transmission Blue",
   "kavora.effect.water.blue.tip": "Blue-channel light transmission at the water optical distance.",
+  "kavora.effect.water.normalMap": "Water Surface Normal Map",
+  "kavora.effect.water.normalMap.tip": "Adds fine ripples to reflections and refractions. Wind waves, rain and splashes have separate controls.",
   "kavora.effect.water.animationFps": "Water Animation Rate",
   "kavora.effect.water.animationFps.tip": "Water normal-animation frames per second. Zero holds the first frame.",
   "kavora.effect.water.cameraTransmittance": "Medium Transmission",
