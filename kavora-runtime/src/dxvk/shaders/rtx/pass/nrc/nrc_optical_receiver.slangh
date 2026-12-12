@@ -14,6 +14,9 @@ static const uint kOpticalRequestShift = 5u;
 static const uint kOpticalTraceToEnd = 1u << 7;
 static const uint kOpticalDirectT = 1u << 8;
 static const uint kOpticalDirectR = 1u << 9;
+// Actual primary visibility requests, excluding invalid RIS draws and zero BSDFs.
+static const uint kOpticalShadowT = 1u << 12;
+static const uint kOpticalShadowR = 1u << 13;
 
 bool opticalReceiverCached(uint mask, bool primary)
 {

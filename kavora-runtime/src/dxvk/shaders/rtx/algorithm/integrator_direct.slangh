@@ -97,7 +97,7 @@ void evalNEEPrimary(
   OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
   bool companion,
   OpticalDirectCoordinates companionCoordinates,
-  inout RNG randomState)
+  bool opticalRis, inout uint lightingEvents, inout RNG randomState)
 {
   // Setup and trace the visibility ray
 
@@ -190,6 +190,20 @@ void evalNEEPrimary(
   if (needsPomVisibilityInputs)
   {
     textureCoordinates = companion ? companionCoordinates.textureCoordinates() : asfloat(SharedTextureCoord[compactedCoordinate]);
+  }
+
+  if (opticalRis)
+  {
+    // Independent receivers use local RIS proposals, with no RTXDI visibility
+    // feedback. A zero projected BSDF cannot contribute for any visibility.
+    if (!isDiffusionProfileSss && !any(diffuseLobeWeight + specularLobeWeight + diffuseTransmissionLobeWeight > 0.0f))
+    {
+      hitDistance = 0;
+      hasOpaqueHit = false;
+      illuminance = 0;
+      return;
+    }
+    lightingEvents |= geometryFlags.primarySelectedIntegrationSurface ? kOpticalShadowT : kOpticalShadowR;
   }
 
   if (isValidLightSample)
@@ -566,7 +580,7 @@ void integrateDirectPath(
         inverseSelectionPdf, sampledTransportPortalIndex, geometryFlags,
         primaryRay, primaryMinimalRayInteraction, primarySurfaceInteraction, primaryPackedGeometryTBN,
         opaqueSurfaceMaterialInteraction, companion, companionCoordinates,
-        randomState);
+        geometryFlags.pairedOpticalDirect && !usePrimaryReservoir, lightingEvents, randomState);
 
       if (rtxdiLightSampleValid && hasOpaqueHit && cb.enableRtxdiDiscardInvisibleSamples)
       {
