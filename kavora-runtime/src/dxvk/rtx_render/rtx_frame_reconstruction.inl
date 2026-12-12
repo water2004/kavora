@@ -57,7 +57,6 @@ namespace dxvk {
       const auto& camera = args.camera;
       file << "{\"nativeFrame\":" << frame << ",\"shaderFrameIdx\":" << args.frameIdx
            << ",\"independentReflections\":" << args.enableIndependentReflections
-           << ",\"reuseOpticalLighting\":" << args.nrcArgs.reuseOpticalLighting
            << ",\"opticalCameraQueryCapacity\":" << args.nrcArgs.opticalQueryLimit
            << ",\"waterOpticsMode\":" << args.waterOpticsMode << ",\"isZUp\":" << args.isZUp
            << ",\"pixelSamplingRate\":" << args.sparseRenderingArgs.pixelSamplingRate

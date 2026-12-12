@@ -1403,10 +1403,6 @@ namespace dxvk {
       // already reconciled that this frame, so the flag is the condition.
       const bool willNrdDenoise = getResourceManager().areNrdDenoisingGuideResourcesAllocated();
       constants.writeSecondaryDenoisingGuides = willNrdDenoise;
-      constants.nrcArgs.reuseOpticalLighting = constants.enableIndependentReflections && useRR &&
-        constants.enableDirectLighting && !willNrdDenoise && constants.nrcArgs.opticalQueryLimit != 0 &&
-        !constants.nrcArgs.nrcConstants.radianceCacheDirect &&
-        getResourceManager().getRaytracingOutput().getCurrentOpticalLighting().isValid();
       constants.writePrimaryDenoisingNormal = willNrdDenoise;
 
       // RTXDI temporal reuse, gradients and the worldMotion debug screenshot also read this guide.

@@ -36,7 +36,6 @@ import "rtx/concept/camera/camera.slang";
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 #include "rtx/algorithm/integrator_helpers.slangh"
 #include "rtx/external/NRD.slangh"
-#include "rtx/algorithm/optical_light_history.slangh"
 
 struct DemodulationData
 {
@@ -612,26 +611,6 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   {
     primarySignals.indirectDiffuseInput = PrimaryIndirectDiffuseRadiance[compactedCoordinate];
     primarySignals.indirectSpecularInput = PrimaryIndirectSpecularRadiance[compactedCoordinate];
-  }
-
-  // Current NRC and path samples are still unscaled here. Demodulate the
-  // diffuse lobe with the actual hit albedo. Never feed a blended value
-  // back to the next frame or send it to the NRC training path.
-  if (cb.nrcArgs.reuseOpticalLighting && geometryFlags.pairedOpticalDirect && primaryIndirectValid &&
-      ownsOpticalLight(pixelCoordinate))
-  {
-    const uint2 cell = pixelCoordinate >> 1;
-    uint4 record = OpticalLightCurrent[cell];
-    if ((record.z & kOpticalLightTransmission) != 0u)
-    {
-      record.w = colorToRGB9E5(primarySignals.indirectDiffuseInput.xyz / primaryDiffuseAlbedo);
-      OpticalLightCurrent[cell] = record;
-      if ((record.z & kOpticalLightMatched) == kOpticalLightMatched)
-      {
-        primarySignals.indirectDiffuseInput.xyz = 0.5f *
-          (primarySignals.indirectDiffuseInput.xyz + primaryDiffuseAlbedo * rgb9e5ToColor(record.x));
-      }
-    }
   }
 
   // Pre-scale per-lobe radiance by the inverse of the sparse-rendering sampling rate so

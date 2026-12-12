@@ -89,13 +89,7 @@
 #define INTEGRATE_DIRECT_BINDING_NRC_COUNTERS                                     106
 #define INTEGRATE_DIRECT_BINDING_NRC_TRAINING_QUERY_RESERVOIR                     107
 #define INTEGRATE_DIRECT_BINDING_PRIMITIVE_ID_PREFIX_SUM                          108
-#define INTEGRATE_DIRECT_BINDING_COMPACTED_PIXEL_INDICES                          109
-#define INTEGRATE_DIRECT_BINDING_SECONDARY_LINEAR_VIEW_Z                          111
 #define INTEGRATE_DIRECT_BINDING_OPTICAL_DEMAND                                   113
-#define INTEGRATE_DIRECT_BINDING_OPTICAL_LIGHT_CURRENT                            114
-#define INTEGRATE_DIRECT_BINDING_OPTICAL_LIGHT_PREVIOUS                           115
-#define INTEGRATE_DIRECT_BINDING_OPTICAL_POSITION_PREVIOUS                        116
-#define INTEGRATE_DIRECT_BINDING_INTERFACE_VIEW_Z                                 117
 
 // Aliased Inputs/Outputs
 

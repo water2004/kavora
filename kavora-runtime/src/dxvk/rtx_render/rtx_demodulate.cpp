@@ -56,8 +56,6 @@ namespace dxvk {
         TEXTURE2D(DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_TILE_ACTIVE_COUNTS_INPUT)
-        TEXTURE2D(DEMODULATE_BINDING_COMPACTED_PIXEL_INDICES)
-        RW_TEXTURE2D(DEMODULATE_BINDING_OPTICAL_LIGHT_CURRENT)
         TEXTURE2D(DEMODULATE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_SECONDARY_BASE_REFLECTIVITY_INPUT)
         RW_TEXTURE2D(DEMODULATE_BINDING_PRIMARY_DIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT)
@@ -120,8 +118,6 @@ namespace dxvk {
     ctx->bindResourceView(DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_TILE_ACTIVE_COUNTS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingTileActiveCounts>().view, nullptr);
-    ctx->bindResourceView(DEMODULATE_BINDING_COMPACTED_PIXEL_INDICES, resources.get<&RaytracingFrame::m_sparseRenderingCompactedPixelIndices>().view, nullptr);
-    ctx->bindResourceView(DEMODULATE_BINDING_OPTICAL_LIGHT_CURRENT, resources.get<&RaytracingFrame::getCurrentOpticalLighting>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT, resources.get<&RaytracingFrame::m_primaryBaseReflectivity>().view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_BASE_REFLECTIVITY_INPUT, resources.get<&RaytracingFrame::m_secondaryBaseReflectivity>().view(Resources::AccessType::Read), nullptr);
     

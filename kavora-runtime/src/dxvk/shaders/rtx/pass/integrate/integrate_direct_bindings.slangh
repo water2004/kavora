@@ -89,21 +89,6 @@ StructuredBuffer<uint> ActivePixelCoords;
 [[vk::binding(INTEGRATE_DIRECT_BINDING_ACTIVE_PIXEL_COUNT_INPUT)]]
 StructuredBuffer<uint> ActivePixelCount;
 
-[[vk::binding(INTEGRATE_DIRECT_BINDING_COMPACTED_PIXEL_INDICES)]]
-Texture2D<uint16_t> CompactedPixelIndices;
-
-layout(r32f, binding = INTEGRATE_DIRECT_BINDING_SECONDARY_LINEAR_VIEW_Z)
-Texture2D<float> SecondaryLinearViewZ;
-
-layout(rgba32ui, binding = INTEGRATE_DIRECT_BINDING_OPTICAL_LIGHT_CURRENT)
-RWTexture2D<uint4> OpticalLightCurrent;
-layout(binding = INTEGRATE_DIRECT_BINDING_OPTICAL_LIGHT_PREVIOUS)
-Texture2D<uint4> OpticalLightPrevious;
-layout(binding = INTEGRATE_DIRECT_BINDING_OPTICAL_POSITION_PREVIOUS)
-Texture2D<float4> OpticalPositionPrevious;
-layout(binding = INTEGRATE_DIRECT_BINDING_INTERFACE_VIEW_Z)
-Texture2D<float> InterfaceViewZ;
-
 // Shared Inputs/Outputs
 
 [[vk::binding(INTEGRATE_DIRECT_BINDING_SHARED_FLAGS_INPUT_OUTPUT)]]

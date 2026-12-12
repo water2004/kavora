@@ -219,7 +219,6 @@ void integrate_direct_pass(uvec2 threadIndex)
   }
 
   uint lightingEvents = 0;
-  bool lightPublished = false;
   const float selectionPdf = SharedIntegrationSurfacePdf[compactedCoordinate];
   Ray viewRay = {};
   viewRay.spreadAngle = float(float16_t(cb.screenSpacePixelSpreadHalfAngle));
@@ -275,23 +274,6 @@ void integrate_direct_pass(uvec2 threadIndex)
         cb.nrcArgs.nrcConstants.learnIrradiance ? query.albedo + query.specular : float3(1.0f));
     }
 
-    OpticalLightReuse reuse = {};
-    if (cb.nrcArgs.reuseOpticalLighting)
-    {
-      const bool ordinary = !geometryFlags.performedAnyPSR() && endpoint.primarySelectedIntegrationSurface;
-      const bool transmitted = !lightPublished && endpoint.primarySelectedIntegrationSurface && !companion && !cachedReceiver &&
-        selectionPdf == 1.0f && !trainsAtReceiver;
-      if (ordinary || (independent && shadeBoth && (transmitted ||
-          (!endpoint.primarySelectedIntegrationSurface && cachedReceiver && (companion || !trainsAtReceiver)))))
-      {
-        reuse = opticalLightReuse(pixelCoordinate, compactedCoordinate, endpoint, rayHit, surface, material,
-          !ordinary && transmitted);
-        // A reflected companion and a transmitted continuation share one
-        // quad record. Only the first eligible producer writes this frame.
-        lightPublished = reuse.tag != 0u;
-      }
-    }
-
     // Denoising uses the opacity-adjusted reflectivity after the last material read.
     if (material.type == surfaceMaterialTypeOpaque)
     {
@@ -330,7 +312,7 @@ void integrate_direct_pass(uvec2 threadIndex)
       shadeBoth ? 1.0f : selectionPdf, !independent && !companion && endpoint.primarySelectedIntegrationSurface,
       viewRay, rayHit, surface, packedTbn, material, companion, companionCoordinates,
       !cachedFullRadiance || (!companion && trainsAtReceiver),
-      evaluateReceiverEmissive, !companion && trainsAtReceiver, reuse, lightingEvents);
+      evaluateReceiverEmissive, !companion && trainsAtReceiver, lightingEvents);
   }
 
   if (shadeBoth && cb.nrcArgs.opticalQueryLimit != 0)
