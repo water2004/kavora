@@ -972,7 +972,7 @@ namespace dxvk {
       ScopedGpuProfileZone(ctx, "Volume NRC Publish Encoding");
       ctx->bindResourceView(VOLUME_NRC_ENCODING_BINDING, m_volumeNrcEncoding.view, nullptr);
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcEncodeShader::getShader());
-      ctx->dispatch(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS / 8, VOLUME_NRC_BRICKS_Y / 4, VOLUME_NRC_BRICKS_Z / 2);
+      ctx->dispatch(VOLUME_NRC_LEVELS, VOLUME_NRC_BRICKS_Y, 1);
     }
     {
       ScopedGpuProfileZone(ctx, "Volume NRC Batch Inference");

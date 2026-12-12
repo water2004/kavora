@@ -43,9 +43,8 @@ float4 sampleVolumeChannel(Sampler3D<float4> atlas, float3 uvw, uint channel)
   return atlas.SampleLevel(float3(uvw.xy, (uvw.z + float(channel)) / 3.0f), 0);
 }
 
-// The coarsest brick faces evaluate the same network with zero local
-// features. Clamping that level therefore extends the learned background,
-// including indirect transport, rather than switching to an unoccluded sky.
+// The coarsest brick faces evaluate the network on the horizontal mean
+// code at each height. Clamping extends that field beyond the last probes.
 // Water has no air background and retains finite support.
 float levelWeight(VolumeNrcGrid grid, VolumeArgs args, float3 position, bool water)
 {

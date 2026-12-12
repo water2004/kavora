@@ -14,8 +14,7 @@ public struct VolumeNrcFeature
   public float2 value;
 };
 
-// The two nonlocal inputs survive outside every spatial level. Train the
-// height-only limit on the same paths as the local corrections. A rational
+// Keep the layer coordinates separate from the spatial codes. A rational
 // height coordinate has no seam at +/- one scale height.
 float2 volumeHeightCoordinates(VolumeArgs args, float3 position)
 {
@@ -40,7 +39,7 @@ public struct VolumeNrcEncoding
     {
       const VolumeNrcGrid grid = VolumeNrcGrid(level, args.fogSceneOrigin, args.fogCacheCamera);
       const float3 cell = (position - grid.sceneBase) / grid.brickSize;
-      const float fade = grid.window(args.fogCacheCamera, position);
+      const float fade = grid.featureWeight(args.fogCacheCamera, position);
       const float3 centre = clamp(cell - 0.5f, 0.0f, float3(volumeNrcBrickCount) - 1.0f);
       const int3 low = int3(floor(centre));
       const float3 t = frac(centre);
@@ -101,7 +100,7 @@ public CoopVec<half, VOLUME_NRC_WIDTH> encodeVolumeQuery(VolumeArgs args,
   {
     const VolumeNrcGrid grid = VolumeNrcGrid(level, args.fogSceneOrigin, args.fogCacheCamera);
     const float3 cell = (position - grid.sceneBase) / grid.brickSize;
-    const float fade = grid.window(args.fogCacheCamera, position);
+    const float fade = grid.featureWeight(args.fogCacheCamera, position);
     const float3 centre = clamp(cell, 0.5f, float3(volumeNrcBrickCount) - 0.5f);
     const float3 uvw = (centre + float3(level * VOLUME_NRC_BRICKS_X, 0, 0))
       / float3(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS, VOLUME_NRC_BRICKS_Y, VOLUME_NRC_BRICKS_Z);

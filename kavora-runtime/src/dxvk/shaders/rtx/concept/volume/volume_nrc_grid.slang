@@ -29,7 +29,7 @@ public struct VolumeNrcGrid
 
   // The atlas moves by whole bricks, but the basis moves continuously.
   // Nearest-brick snapping costs at most half a brick. Leave the other half
-  // for trilinear support. The outermost probes then see no local features.
+  // for trilinear support. Only the per-height background reaches the faces.
   public float window(float3 camera, float3 point)
   {
     const float3 halfSize = 0.5f * float3(volumeNrcBrickCount);
@@ -37,6 +37,13 @@ public struct VolumeNrcGrid
     const float3 t = saturate(margin / (0.25f * halfSize));
     const float3 w = t * t * (3.0f - 2.0f * t);
     return w.x * w.y * w.z;
+  }
+
+  // Coarse codes are trained without a taper. Their spatial residual is
+  // windowed exactly once when the inference texture is published.
+  public float featureWeight(float3 camera, float3 point)
+  {
+    return level + 1 == VOLUME_NRC_LEVELS ? 1.0f : window(camera, point);
   }
 
   public uint modelIndex(int3 worldBrick)
