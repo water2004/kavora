@@ -1403,18 +1403,10 @@ namespace dxvk {
       // already reconciled that this frame, so the flag is the condition.
       const bool willNrdDenoise = getResourceManager().areNrdDenoisingGuideResourcesAllocated();
       constants.writeSecondaryDenoisingGuides = willNrdDenoise;
-      // Full-radiance NRC can use screen intersections but has no separate
-      // incident-light samples to publish or consume.
-      constants.nrcArgs.reuseOpticalLighting =
-        (constants.nrcArgs.nrcConstants.radianceCacheDirect || getResourceManager().getRaytracingOutput().getCurrentOpticalLighting().isValid()) &&
-        constants.enableIndependentReflections && useRR &&
-        constants.enableDirectLighting && !constants.offlineReferenceAccumulation && !willNrdDenoise &&
-        RtxOptions::reuseOpticalLighting();
-      // A screen triangle cannot reproduce hardware opacity micromap subdivision.
-      if (constants.nrcArgs.reuseOpticalLighting && (constants.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) &&
-          !RtxOptions::getEnableOpacityMicromap()) {
-        constants.waterOpticsMode |= GBUFFER_WATER_OPTICS_SCREEN_CUTOUT;
-      }
+      constants.nrcArgs.reuseOpticalLighting = constants.enableIndependentReflections && useRR &&
+        constants.enableDirectLighting && !willNrdDenoise && constants.nrcArgs.opticalQueryLimit != 0 &&
+        !constants.nrcArgs.nrcConstants.radianceCacheDirect &&
+        getResourceManager().getRaytracingOutput().getCurrentOpticalLighting().isValid();
       constants.writePrimaryDenoisingNormal = willNrdDenoise;
 
       // RTXDI temporal reuse, gradients and the worldMotion debug screenshot also read this guide.

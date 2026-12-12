@@ -662,7 +662,7 @@ namespace dxvk {
       "Use the first optical interface for Ray Reconstruction guides on non-planar and mixed materials, and integrate their reflection and transmission separately.");
 
     RTX_OPTION("rtx.experimental", bool, reuseOpticalLighting, false,
-      "Trace eligible water reflections against visible triangles and reuse validated receiver lighting for independent optical paths.");
+      "Reuse validated one-frame lighting at hardware-traced reflection and transmission receivers.");
 
     RTX_OPTION("rtx", bool, enablePSRR, true,
                "A flag to enable or disable reflection PSR (Primary Surface Replacement).\n"

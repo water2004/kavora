@@ -102,7 +102,7 @@ void recordIndependentWaterReflection(uint2 pixel, WaterOpticalMotion optical)
   // The independent transmission slot has no endpoint. Keep its validity bits
   // clear and retain the solver outcome for capture, before motion fallback.
   WaterEndpointCurrent[pixel] = uint2(optical.endpoint == 0 ? 0u : optical.endpoint | kWaterGuideDominantBit,
-    (uint(optical.history) << 2u) | opticalScreenTraceFlags);
+    uint(optical.history) << 2u);
   if (optical.matched())
   {
     resolveRRSpecularMotion(pixel, false, optical.motion);

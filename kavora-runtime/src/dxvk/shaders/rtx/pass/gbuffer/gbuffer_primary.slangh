@@ -170,29 +170,6 @@ struct PrimaryUnorderedResolve : IGBufferUnorderedResolve<GeometryResolverState,
   }
 };
 
-bool supportsOpticalScreenTriangle(Surface surface, PolymorphicSurfaceMaterialInteraction material)
-{
-  if (surface.isFullyOpaque)
-  {
-    return true;
-  }
-  // Terrain cutouts run their binary test in resolveVertex, after traversal.
-  // Keep coverage any-hits, micromaps, and every blended surface on hardware.
-  // A rejected sample must still have a resolver iteration for the next ray.
-  if (!(cb.waterOpticsMode & GBUFFER_WATER_OPTICS_SCREEN_CUTOUT) ||
-      cb.psrRayMaxInteractions < 2 || cb.forceFirstHitInGBufferPass || gbufferDebugViewEnabled ||
-      surface.alphaCoverage || surface.isEye || !surface.isBlendingDisabled ||
-      surface.alphaTestType != uint(AlphaTestType::kGreater) || opaqueSurfaceMaterialInteractionCreate(material).opacity != 1.0f)
-  {
-    return false;
-  }
-  const OpaqueSurfaceMaterial source = opaqueSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex]);
-  return (cb.pomMode == DisplacementMode::Off || !source.hasValidDisplacement()) &&
-    !(source.flags & (OPAQUE_SURFACE_MATERIAL_FLAG_ALPHA_IS_THIN_FILM_THICKNESS |
-      OPAQUE_SURFACE_MATERIAL_FLAG_IGNORE_ALPHA_CHANNEL | OPAQUE_SURFACE_MATERIAL_FLAG_IS_RAYTRACED_RENDER_TARGET |
-      OPAQUE_SURFACE_MATERIAL_FLAG_IS_HAIR_CARD));
-}
-
 void geometryResolverVertex(
   __ref PrimaryResolveArgs extraArgs, RayHitInfo rayHitInfo,
   __ref GeometryResolverState geometryResolverState)
@@ -206,7 +183,6 @@ void geometryResolverVertex(
   PolymorphicSurfaceMaterialInteraction material;
   bool stochasticAlpha;
   bool raytracedRenderTarget;
-  const bool cameraSegment = extraArgs.firstSegment;
   const float opacityTransmittance = resolveGBufferSegment<
     GeometryResolverState, PrimaryMaterialContext, PrimaryUnorderedResolve, RayConeFootprint, true>(
     rayHitInfo, geometryResolverState, materialContext, RayConeFootprint(), geometryResolverState.mediumState,
@@ -479,20 +455,6 @@ void geometryResolverVertex(
     surface, surfaceInteraction, material,
     !geometryResolverState.directionAltered && !geometryResolverState.isViewModelSurface &&
     geometryResolverState.portalSpace == PORTAL_SPACE_NONE);
-  // Only a direct first hit can become a screen candidate. Continuing through
-  // a cutout must never publish a deeper triangle as the first intersection.
-  if (GBUFFER_FEATURE_DLSSRR && cb.nrcArgs.reuseOpticalLighting && (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) &&
-      cameraSegment && !interaction.isViewModel && !raytracedRenderTarget &&
-      interaction.materialType == surfaceMaterialTypeOpaque && material.type == surfaceMaterialTypeOpaque &&
-      surface.isStatic && !surface.isDecal && !surface.isParticle &&
-      !surface.isFloatingSludge && !surface.isClipPlaneEnabled && surface.voxelCoverageLevel == 0 &&
-      segment.numUnorderedInteractions == 0 && !materialContext.decalEncountered &&
-      !geometryResolverState.pomOpaqueSurfaceEncountered && !geometryResolverState.performedAnyPSR() &&
-      supportsOpticalScreenTriangle(surface, material))
-  {
-    const float depth = mul(cb.camera.translatedWorldToProjectionJittered, float4(ray.direction * interaction.hitDistance, 1.0f)).w;
-    storeOpticalScreenTriangle(geometryResolverState.pixelCoordinate, interaction, !surface.isFullyOpaque, depth);
-  }
   const vec3 virtualMotion = quaternionTransformVector(geometryResolverState.accumulatedRotation, surfaceInteraction.motion, true);
   const VirtualHitProjection projection =
     projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, geometryResolverState.pixelCoordinate, geometryResolverState.accumulatedHitDistance, virtualMotion);
@@ -695,6 +657,10 @@ void geometryResolverVertex(
 
 void preprocessPrimaryRayState(inout Ray originalCameraRay, inout GeometryResolverState geometryResolverState)
 {
+  if (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE)
+  {
+    WaterOpticsCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
+  }
   if (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD)
   {
     WaterEndpointCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
@@ -862,19 +828,5 @@ void resolvePrimaryFirstSegment(Ray ray, __ref GeometryResolverState state)
   state.direction = ray.direction;
   state.continueResolving = uint8_t(1) < cb.primaryRayMaxInteractions;
   PrimaryResolveArgs args = { true };
-  const RayHitInfo first = loadPrimaryIntersection(uint2(state.pixelCoordinate));
-  if (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE)
-  {
-    // An unsupported first surface bounds the empty interval in front of it.
-    // Only a true camera miss leaves the entire ray free. Round a finite
-    // bound down by one half ULP before any continuation can replace it.
-    uint bound = 0u;
-    if (GBUFFER_FEATURE_DLSSRR && cb.nrcArgs.reuseOpticalLighting)
-    {
-      const float depth = mul(cb.camera.translatedWorldToProjectionJittered, float4(ray.direction * first.hitDistance, 1.0f)).w;
-      bound = first.hasHit ? uint(max(0, int(f32tof16(max(depth, 0.0f))) - 1)) : 0x7c00u;
-    }
-    WaterOpticsCurrent[state.pixelCoordinate] = uint2((bound << 16) | (bound ? 0x80000000u : 0u), 0u);
-  }
-  geometryResolverVertex(args, first, state);
+  geometryResolverVertex(args, loadPrimaryIntersection(uint2(state.pixelCoordinate)), state);
 }

@@ -56,9 +56,6 @@ import "rtx/concept/camera/camera.slang";
 #include "rtx/pass/gbuffer/psr_queue.slangh"
 
 #include "rtx/pass/gbuffer/gbuffer_psr.slangh"
-#ifdef PSR_QUEUE_INITIAL
-#include "rtx/pass/gbuffer/gbuffer_optical_screen_trace.slangh"
-#endif
 
 RayHitInfo traceQueuedPSRIntersection(RayDesc ray, uint flags, uint mask, float coneRadius, float spreadAngle)
 {
@@ -75,14 +72,6 @@ struct QueuedPsrResolve : IRayResolveStep<GeometryPSRResolverState, EmptyExtraAr
   static RayHitInfo trace(RayDesc ray, uint flags, uint sbtRecordOffset, float spreadAngle,
     __ref GeometryPSRResolverState state)
   {
-#ifdef PSR_QUEUE_INITIAL
-    // The original resolver advances past a rejected cutout before calling
-    // this step. Subsequent visibility always returns to ordered traversal.
-    if (opticalScreenTraceFlags & kOpticalScreenHit)
-    {
-      opticalScreenTraceFlags |= kOpticalScreenContinued;
-    }
-#endif
     return traceQueuedPSRIntersection(ray, flags, uint(state.rayMask), state.coneRadius, spreadAngle);
   }
 
@@ -127,10 +116,7 @@ void main()
   RayHitInfo firstHit;
   {
     const GeometryPSRResolverState rayState = geometryPSRResolverBegin(ivec2(invocation), transmission, initial);
-    if (!GBUFFER_FEATURE_DLSSRR || !traceWaterScreenReflection(invocation, rayState, firstHit))
-    {
-      firstHit = traceQueuedPSRState(rayState);
-    }
+    firstHit = traceQueuedPSRState(rayState);
   }
   GeometryPSRResolverState state = geometryPSRResolverBegin(ivec2(invocation), transmission, initial);
   const uint seed = transmission && initial.geometryFlags.performPSRR

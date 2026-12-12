@@ -276,8 +276,7 @@ void integrate_direct_pass(uvec2 threadIndex)
     }
 
     OpticalLightReuse reuse = {};
-    if (cb.nrcArgs.reuseOpticalLighting && cb.nrcArgs.opticalQueryLimit != 0 &&
-        !cb.nrcArgs.nrcConstants.radianceCacheDirect)
+    if (cb.nrcArgs.reuseOpticalLighting)
     {
       const bool ordinary = !geometryFlags.performedAnyPSR() && endpoint.primarySelectedIntegrationSurface;
       const bool transmitted = !lightPublished && endpoint.primarySelectedIntegrationSurface && !companion && !cachedReceiver &&

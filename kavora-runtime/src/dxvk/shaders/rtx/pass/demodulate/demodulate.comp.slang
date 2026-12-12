@@ -618,7 +618,7 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   // diffuse lobe with the actual hit albedo. Never feed a blended value
   // back to the next frame or send it to the NRC training path.
   if (cb.nrcArgs.reuseOpticalLighting && geometryFlags.pairedOpticalDirect && primaryIndirectValid &&
-      cb.nrcArgs.opticalQueryLimit != 0 && !cb.nrcArgs.nrcConstants.radianceCacheDirect && ownsOpticalLight(pixelCoordinate))
+      ownsOpticalLight(pixelCoordinate))
   {
     const uint2 cell = pixelCoordinate >> 1;
     uint4 record = OpticalLightCurrent[cell];
