@@ -590,6 +590,34 @@ WaterOpticalEndpoint waterOpticalBackgroundEndpoint(uint2 pixel, float3 origin, 
   return { direction, direction, kWaterSkyEndpoint, float3(0.0f) };
 }
 
+// Under unit illumination a clear interface also exposes the receiver's
+// material response. Keep the two physical lobes separate, without substituting
+// either receiver's geometry or feeding sampled lighting into an RR guide.
+void recordOpticalResponse(uint2 pixel, bool transmission, float3 incoming,
+  PolymorphicSurfaceMaterialInteraction material, float3 throughput, OpticalBackgroundCoverage background)
+{
+  const GBufferMemoryPolymorphicSurfaceMaterialInteraction receiver =
+    gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(material);
+  const float3 f0 = guideAdjustBaseReflectivity(float3(receiver.baseReflectivity), guideOpacity(receiver));
+  const float3 reflection = evalSpecularAlbedoGGXSchlick(f0, calcRoughness(receiver.perceptualRoughness),
+    saturate(dot(float3(receiver.worldShadingNormal), -incoming)));
+  const float3 response = throughput * saturate(float3(receiver.albedo) + reflection) +
+    background.guideThroughput * background.albedo;
+
+  // PSRR finishes before PSTR. Neither update changes the interface metadata
+  // (cone, refractive index and flags) needed to launch the second ray.
+  uint4 guide = OpticalInterfaceData[pixel];
+  if (transmission)
+  {
+    guide.z = packOpticalGuideColor(unpackOpticalGuideColor(guide.z) + response) | kOpticalGuideHasSurface;
+  }
+  else
+  {
+    guide.w = packOpticalGuideColor(response) | (guide.w & kOpticalInterfaceViewModel);
+  }
+  OpticalInterfaceData[pixel] = guide;
+}
+
 void geometryResolverOutputSurfaceDynamic(
   bool primarySurface, bool selectedIntegrationSurface, uvec2 pixelCoordinate, uvec2 compactedCoordinate,
   Ray ray, RayInteraction rayInteraction,
@@ -630,6 +658,16 @@ void geometryResolverOutputSurfaceDynamic(
     if (!cameraHistoryValid) {
       projection.screenSpaceMotion = vec2(-2.0f * float(cb.camera.resolution.x), 0.0f);
     }
+  }
+
+  // Only the first deterministic split is independent of the random choice
+  // at a subsequent dielectric interface. Other paths retain the interface BSDF.
+  if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && independentOptics && firstOpticalBounce &&
+      polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque &&
+      !any(polymorphicSurfaceMaterialInteraction.emissiveRadiance > 0.0f))
+  {
+    recordOpticalResponse(pixelCoordinate, waterTransmission, ray.direction,
+      polymorphicSurfaceMaterialInteraction, attenuation, background);
   }
 
   WaterOpticalMotion optical = {};
