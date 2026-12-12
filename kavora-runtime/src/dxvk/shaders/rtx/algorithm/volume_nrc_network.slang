@@ -5,6 +5,7 @@ import "rtx/concept/volume/volume_nrc_grid.slang";
 import "rtx/pass/volume_parameters.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
 #include "rtx/pass/volumetrics/volume_nrc.h"
+#include "rtx/utility/shader_types.slangh"
 
 public struct VolumeNrcFeature
 {
@@ -12,6 +13,19 @@ public struct VolumeNrcFeature
   public uint count;
   public float2 value;
 };
+
+// The two nonlocal inputs survive outside every spatial level. Train the
+// height-only limit on the same paths as the local corrections. A rational
+// height coordinate has no seam at +/- one scale height.
+float2 volumeHeightCoordinates(VolumeArgs args, float3 position)
+{
+  const float h = dot(position, args.sceneUpDirection);
+  const float2 delta = h - float2(args.heightFogBaseHeight, args.groundMistBaseHeight);
+  const float upper = delta.x >= 0.0f ? args.heightFogFalloff : uint16BitsToF32(args.heightFogLowerFalloff);
+  const float2 scale = float2(upper > 0.0f ? upper : 32.0f, max(args.groundMistFalloff, 1.0f));
+  const float2 height = delta / (abs(delta) + scale);
+  return float2(height.x, args.groundMistExtinction > 0.0f ? height.y : 0.0f);
+}
 
 public struct VolumeNrcEncoding
 {
@@ -26,8 +40,7 @@ public struct VolumeNrcEncoding
     {
       const VolumeNrcGrid grid = VolumeNrcGrid(level, args.fogSceneOrigin, args.fogCacheCamera);
       const float3 cell = (position - grid.sceneBase) / grid.brickSize;
-      const float3 edge = min(cell, float3(volumeNrcBrickCount) - cell);
-      const float fade = saturate(min(edge.x, min(edge.y, edge.z)));
+      const float fade = grid.window(args.fogCacheCamera, position);
       const float3 centre = clamp(cell - 0.5f, 0.0f, float3(volumeNrcBrickCount) - 1.0f);
       const int3 low = int3(floor(centre));
       const float3 t = frac(centre);
@@ -52,8 +65,9 @@ public struct VolumeNrcEncoding
       values[2 * level] = latent.x;
       values[2 * level + 1] = latent.y;
     }
-    values[6] = clamp((dot(position, args.sceneUpDirection) - args.heightFogBaseHeight) / 32.0f, -1.0f, 1.0f);
-    values[7] = 0;
+    const float2 height = volumeHeightCoordinates(args, position);
+    values[6] = height.x;
+    values[7] = height.y;
   }
 
   public void backward(float partials[VOLUME_NRC_WIDTH], RWStructuredBuffer<int> gradients)
@@ -87,8 +101,7 @@ public CoopVec<half, VOLUME_NRC_WIDTH> encodeVolumeQuery(VolumeArgs args,
   {
     const VolumeNrcGrid grid = VolumeNrcGrid(level, args.fogSceneOrigin, args.fogCacheCamera);
     const float3 cell = (position - grid.sceneBase) / grid.brickSize;
-    const float3 edge = min(cell, float3(volumeNrcBrickCount) - cell);
-    const float fade = saturate(min(edge.x, min(edge.y, edge.z)));
+    const float fade = grid.window(args.fogCacheCamera, position);
     const float3 centre = clamp(cell, 0.5f, float3(volumeNrcBrickCount) - 0.5f);
     const float3 uvw = (centre + float3(level * VOLUME_NRC_BRICKS_X, 0, 0))
       / float3(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS, VOLUME_NRC_BRICKS_Y, VOLUME_NRC_BRICKS_Z);
@@ -96,7 +109,9 @@ public CoopVec<half, VOLUME_NRC_WIDTH> encodeVolumeQuery(VolumeArgs args,
     x[2 * level] = half(value.x);
     x[2 * level + 1] = half(value.y);
   }
-  x[6] = half(clamp((dot(position, args.sceneUpDirection) - args.heightFogBaseHeight) / 32.0f, -1.0f, 1.0f));
+  const float2 height = volumeHeightCoordinates(args, position);
+  x[6] = half(height.x);
+  x[7] = half(height.y);
   return x;
 }
 

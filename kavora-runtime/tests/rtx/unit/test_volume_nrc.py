@@ -41,9 +41,11 @@ def check_atlas(device, kernel):
                                     address_w=spy.TextureAddressingMode.clamp_to_edge)
     view = image.create_view(sampler=sampler)
     queries, expected = [], []
-    # Distances cover the interiors, both cascade blends and the outer fade.
-    for x, energy, coverage in ((0, 1, 1), (15, 1.5, 1), (16, 2, 1), (60, 3, 1),
-                                (64, 4, 1), (248, 1, .25), (256, 0, 0)):
+    # Interior weights form a partition of unity. Outside the last local
+    # feature, air retains the learned background and water has zero support.
+    for x, energy, coverage in ((0, 1, 1), (12, 1.5, 1), (14, 2, 1), (48, 3, 1),
+                                (64, 4, 1), (192, 4, .5), (208, 4, .15625),
+                                (224, 4, 0), (256, 4, 0), (4096, 4, 0)):
         for direction in (-1., 1.):
             for g in (-.25, 0., .25):
                 queries.extend(([x, 0, 0, 0], [direction, 0, 0, g]))

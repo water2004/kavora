@@ -33,7 +33,6 @@
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
-#include "rtx/pass/volumetrics/volume_sky_sampling.h"
 #include "rtx/pass/gbuffer/gbuffer_water_bindings.h"
 #include "rtx/pass/gbuffer/primary_haze_cache.h"
 #include "rtx/concept/surface_material/surface_material_hitgroup.h"
@@ -102,7 +101,6 @@ namespace dxvk {
         STRUCTURED_BUFFER(GBUFFER_BINDING_RAIN_GROUND_COLUMNS)
 
         SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
-        TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
 
         TEXTURE2D(GBUFFER_BINDING_COMPACTED_PIXEL_INDICES_INPUT)
         TEXTURE2D(GBUFFER_BINDING_RADIANCE_CACHE_UPDATE_QUERY_RESERVOIR_INPUT)
@@ -231,7 +229,6 @@ namespace dxvk {
         STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
         STRUCTURED_BUFFER(GBUFFER_BINDING_VOLUME_NRC_WEIGHTS)
         SAMPLER3D(GBUFFER_BINDING_VOLUME_NRC_ENCODING)
-        TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT)
         SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
@@ -768,7 +765,6 @@ namespace dxvk {
     const RtxGlobalVolumetrics& globalVolumetrics = ctx->getCommonObjects()->metaGlobalVolumetrics();
     ctx->bindResourceView(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT, globalVolumetrics.getFilteredRadiance().view, nullptr);
     ctx->bindResourceSampler(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT, linearClampSampler);
-    ctx->bindResourceView(VOLUME_FOG_SKY_MOMENTS_BINDING, globalVolumetrics.getSkySamples(), nullptr);
 
     ctx->bindResourceView(GBUFFER_BINDING_SKYMATTE, ctx->getResourceManager().getSkyMatte(ctx).view, nullptr);
     ctx->bindResourceSampler(GBUFFER_BINDING_SKYMATTE, linearClampSampler);

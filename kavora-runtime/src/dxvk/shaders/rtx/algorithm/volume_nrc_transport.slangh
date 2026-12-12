@@ -343,12 +343,16 @@ VolumeNrcContinuationTarget volumeNrcTraceContinuation(float3 position, uint med
 
   // A learned tail covers non-celestial incident lighting at this vertex.
   // All its contributions arrive at the root from the same direction.
-  const bool learnedVolumeTail = vertex.scattered && allowBootstrap && fogRadianceContains(cb.volumeArgs, vertex.position);
+  const bool water = isWaterMedium(vertex.medium, cb.waterMediumMaterialIndex);
+  const float support = water ? fogRadianceCoverage(cb.volumeArgs, vertex.position) : 1.0f;
+  // Outside the finite water field continue with explicit lighting. Blend
+  // estimators by choosing one, without attenuating a selected tail twice.
+  const bool learnedVolumeTail = vertex.scattered && allowBootstrap
+    && (support >= 1.0f || RAB_GetNextRandom(random) < support);
   if (learnedVolumeTail)
   {
     const VolumeRadiance incident = volumeNrcIncident(weights, encoding, cb.volumeArgs, vertex.position);
-    const float g = isWaterMedium(vertex.medium, cb.waterMediumMaterialIndex)
-      ? cb.volumeArgs.waterAnisotropy : cb.volumeArgs.volumetricFogAnisotropy;
+    const float g = water ? cb.volumeArgs.waterAnisotropy : cb.volumeArgs.volumetricFogAnisotropy;
     target.radiance = vertex.throughput * incident.evaluate(projectFogPhase(g, vertex.direction));
   }
   [loop]

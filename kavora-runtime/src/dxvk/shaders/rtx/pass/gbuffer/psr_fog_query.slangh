@@ -92,7 +92,7 @@ void collectPsrWaterSample(float3 origin, float3 direction, OpticalSample sample
   {
     const VolumeArgs volume = cb.volumeArgs;
     const float4 phase = projectFogPhase(volume.waterAnisotropy, snorm2x16ToSphereDirection(packedDirection));
-    const VolumeRadiance field = fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, origin, direction, control.distance);
+    const VolumeRadiance field = fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, origin, direction, control.distance, true);
     packedIncident = colorToRGB9E5(field.evaluate(phase));
     segmentRadiance += segmentPrefix * control.weight * rgb9e5ToColor(packedIncident);
   }

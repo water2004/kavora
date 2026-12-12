@@ -654,8 +654,7 @@ def main():
     fog = probe.run("fogSky", parameters(), optical, rays)[:, 0]
     np.testing.assert_allclose(fog[:, 0], [1, 1, np.exp(-8), 1], rtol=1e-5)
     np.testing.assert_allclose(fog[:, 1], np.exp([-4, -4, -8, -4]), rtol=1e-5)
-    np.testing.assert_array_equal(fog[:3, 2], np.ones(3))
-    assert fog[3, 2] == 0
+    np.testing.assert_array_equal(fog[:, 2], np.ones(4))
     print("PASS fog sky angular transport, absorption, and world-space radiance across the cache boundary")
     origins = [[0, y, 0, 10000] for y in (0, 3000, 3000, 3000)]
     directions = [[0, 1, 0, 1], [0, 1, 0, 1], [0, -1, 0, 1], [0, 1, 0, -1]]

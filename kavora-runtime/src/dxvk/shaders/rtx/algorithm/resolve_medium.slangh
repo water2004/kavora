@@ -70,7 +70,7 @@ AtmosphereSegment primaryCameraTransfer(uint2 pixel, Ray ray, uint medium, float
     if (any(weight > 0.0f))
     {
       const float3 depths = support.x + control.distance;
-      const VolumeRadiance incident = fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, ray.origin, ray.direction, depths);
+      const VolumeRadiance incident = fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, ray.origin, ray.direction, depths, true);
       segment.radiance += weight * incident.evaluate(projectFogPhase(volume.waterAnisotropy, ray.direction));
     }
   }

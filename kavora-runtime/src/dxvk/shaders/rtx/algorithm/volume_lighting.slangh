@@ -17,13 +17,13 @@ float3 incidentVolumeIrradiance(Sampler3D<float4> atlas, VolumeArgs args, float3
 }
 
 float3 phaseWeightedVolumeRadiance(Sampler3D<float4> atlas, VolumeArgs args,
-  float3 position, float3 direction, float anisotropy)
+  float3 position, float3 direction, float anisotropy, bool water = false)
 {
   if (!usesVolumeNrc(args))
   {
     return args.ambientRadiance;
   }
-  return fogIncidentRadiance(args, atlas, position).evaluate(projectFogPhase(anisotropy, direction));
+  return fogIncidentRadiance(args, atlas, position, water).evaluate(projectFogPhase(anisotropy, direction));
 }
 
 float fogSegmentDensity(VolumeArgs args, float3 from, float3 to, float distance)
