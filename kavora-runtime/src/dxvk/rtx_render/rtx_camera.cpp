@@ -318,6 +318,14 @@ namespace dxvk
       : m_matCache[MatrixType::PreviousViewToTranslatedWorld];
   }
 
+  Matrix4d RtCamera::getViewToPreviousView(bool freecam) const {
+    // Subtract camera positions in the same scene frame before the GPU conversion.
+    const Vector3d eyeOffset = getViewToWorld(freecam)[3].xyz() - getPreviousViewToWorld(freecam)[3].xyz();
+    Matrix4d viewToPreviousTranslatedWorld = getViewToTranslatedWorld(freecam);
+    viewToPreviousTranslatedWorld[3].xyz() += eyeOffset;
+    return getPreviousTranslatedWorldToView(freecam) * viewToPreviousTranslatedWorld;
+  }
+
   void RtCamera::setPreviousWorldToView(const Matrix4d& worldToView, bool freecam) {
     Matrix4d viewToWorld = inverse(worldToView);
 
@@ -913,7 +921,7 @@ namespace dxvk
     auto& prevViewToProjectionJittered = getPreviousViewToProjectionJittered();
     auto& prevProjectionToView = getPreviousProjectionToView();
     auto& prevProjectionToViewJittered = getPreviousProjectionToViewJittered();
-    auto viewToPrevView = prevWorldToView * viewToWorld;
+    const Matrix4d viewToPrevView = getViewToPreviousView(freecam);
 
     Camera camera;
     camera.worldToView = worldToView;

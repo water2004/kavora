@@ -1129,15 +1129,13 @@ namespace dxvk
 
     const Matrix4& viewToProjection = camera.viewToProjection;
     const Matrix4& projectionToView = camera.projectionToView;
-    const Matrix4& clipToPrevClip = camera.clipToPreviousClip;
-    const Matrix4 prevClipToClip = inverse(clipToPrevClip);
 
     NVSDK_NGX_DLSSG_Opt_Eval_Params consts = {};
     toNGX(consts.cameraViewToClip, viewToProjection);
     toNGX(consts.clipToCameraView, projectionToView);
     setNGXIdentity(consts.clipToLensClip);
-    toNGX(consts.clipToPrevClip, clipToPrevClip);
-    toNGX(consts.prevClipToClip, prevClipToClip);
+    toNGX(consts.clipToPrevClip, camera.clipToPreviousClip);
+    toNGX(consts.prevClipToClip, camera.previousClipToClip);
 
     toNGX(consts.jitterOffset, camera.jitter);
     toNGX(consts.mvecScale, motionVectorScale);
